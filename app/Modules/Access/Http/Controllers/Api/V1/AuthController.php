@@ -5,11 +5,13 @@ namespace App\Modules\Access\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Modules\Access\Http\Requests\LoginRequest;
+use App\Modules\Access\Http\Requests\UpdateProfileRequest;
 use App\Modules\Access\Services\ScopeResolver;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -71,5 +73,23 @@ class AuthController extends Controller
             'org_scope' => $user->orgScopeAssignments->map->only(['scope_type', 'scope_id']),
             'accessible_branch_ids' => $branchIds,
         ]);
+    }
+
+    public function updateProfile(UpdateProfileRequest $request, ScopeResolver $scopeResolver): JsonResponse
+    {
+        $data = $request->validated();
+
+        /** @var User $user */
+        $user = $request->user();
+        $user->name = $data['name'];
+        $user->email = $data['email'];
+
+        if (! empty($data['password'])) {
+            $user->password = Hash::make($data['password']);
+        }
+
+        $user->save();
+
+        return $this->me($request, $scopeResolver);
     }
 }
