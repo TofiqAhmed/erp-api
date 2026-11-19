@@ -1,0 +1,82 @@
+<?php
+
+namespace Database\Seeders;
+
+use Illuminate\Database\Seeder;
+use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
+
+class RolesAndPermissionsSeeder extends Seeder
+{
+    /**
+     * The starting Phase 1 permission catalog, grouped by module.
+     *
+     * @var array<string, list<string>>
+     */
+    private const PERMISSIONS = [
+        'organization' => ['manage-companies', 'manage-branches', 'manage-departments', 'manage-users', 'manage-roles'],
+        'suppliers' => ['view', 'manage'],
+        'products' => ['view', 'manage'],
+        'purchase-orders' => ['view', 'create', 'manage', 'approve'],
+        'shipments' => ['view', 'manage'],
+        'inventory' => ['view', 'receive'],
+        'reports' => ['view'],
+    ];
+
+    /**
+     * The Phase 1 role set, each mapped to the permission names it grants.
+     *
+     * @var array<string, list<string>>
+     */
+    private const ROLES = [
+        'Super Admin' => ['*'],
+        'Regional Director' => [
+            'organization.manage-users', 'suppliers.view', 'products.view',
+            'purchase-orders.view', 'purchase-orders.approve', 'shipments.view',
+            'inventory.view', 'reports.view',
+        ],
+        'Country Manager' => [
+            'organization.manage-users', 'suppliers.view', 'products.view',
+            'purchase-orders.view', 'purchase-orders.approve', 'shipments.view',
+            'inventory.view', 'reports.view',
+        ],
+        'Branch Manager' => [
+            'suppliers.view', 'products.view', 'purchase-orders.view',
+            'purchase-orders.approve', 'shipments.view', 'inventory.view', 'reports.view',
+        ],
+        'Procurement/Import Officer' => [
+            'suppliers.manage', 'products.manage', 'purchase-orders.view',
+            'purchase-orders.create', 'shipments.view',
+        ],
+        'Warehouse/Logistics Officer' => [
+            'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive',
+        ],
+        'Finance Viewer' => [
+            'purchase-orders.view', 'shipments.view', 'reports.view',
+        ],
+    ];
+
+    /**
+     * Run the database seeds.
+     */
+    public function run(): void
+    {
+        foreach (self::PERMISSIONS as $module => $actions) {
+            foreach ($actions as $action) {
+                Permission::findOrCreate("{$module}.{$action}", 'web');
+            }
+        }
+
+        foreach (self::ROLES as $roleName => $permissionNames) {
+            $role = Role::findOrCreate($roleName, 'web');
+
+            if ($permissionNames === ['*']) {
+                $role->syncPermissions(Permission::all());
+
+                continue;
+            }
+
+            $role->syncPermissions($permissionNames);
+        }
+    }
+}
