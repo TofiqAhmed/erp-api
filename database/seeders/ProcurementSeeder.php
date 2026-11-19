@@ -23,8 +23,25 @@ class ProcurementSeeder extends Seeder
 
         $rice = ProductCategory::create(['code' => 'RICE', 'name' => 'Rice']);
         $lentils = ProductCategory::create(['code' => 'LENTILS', 'name' => 'Lentils']);
-        $spices = ProductCategory::create(['code' => 'SEED_SPICES', 'name' => 'Seed & Spices']);
-        $general = ProductCategory::create(['code' => 'GENERAL', 'name' => 'General Items']);
+        $spices = ProductCategory::create(['code' => 'SEED_SPICES', 'name' => 'Seeds & Spices']);
+        $general = ProductCategory::create(['code' => 'GENERAL_ITEMS', 'name' => 'General Items']);
+
+        // The rest of Reham Food's real Tally "Stock Groups" (their term for
+        // product categories), added here with no demo products of their
+        // own so a fresh install's category list matches production.
+        // "Fixed Assets" is deliberately excluded — it's a Tally accounting
+        // classification, not a trade product category.
+        foreach ([
+            ['code' => 'COFFEE_TEA', 'name' => 'Coffee & Tea'],
+            ['code' => 'OILS', 'name' => 'Cooking Oils'],
+            ['code' => 'DRY_FRUITS', 'name' => 'Dry Fruits & Nuts'],
+            ['code' => 'GHEE', 'name' => 'Ghee'],
+            ['code' => 'MILK_POWDER', 'name' => 'Milk & Powder'],
+            ['code' => 'OVIJAT', 'name' => 'OVIJAT'],
+            ['code' => 'REHAM_SPICES', 'name' => 'Reham Spices'],
+        ] as $category) {
+            ProductCategory::create($category);
+        }
 
         $products = [
             ['category_id' => $rice->id, 'sku' => 'RICE-LAHORI-40KG', 'name' => 'Lahori Biryani Rice 40KG', 'default_uom_id' => $kg->id],
