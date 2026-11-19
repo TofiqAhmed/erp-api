@@ -17,7 +17,7 @@ class ScopeResolver
      */
     public function accessibleBranchIds(User $user): ?array
     {
-        return Cache::remember(
+        $baseBranchIds = Cache::remember(
             "org-scope:branch-ids:{$user->id}",
             now()->addMinutes(5),
             function () use ($user): ?array {
@@ -47,6 +47,8 @@ class ScopeResolver
                 return $branchIds->unique()->values()->all();
             }
         );
+
+        return $this->narrowBranchIdsByActiveCompany($baseBranchIds);
     }
 
     /**
@@ -58,7 +60,7 @@ class ScopeResolver
      */
     public function accessibleCompanyIds(User $user): ?array
     {
-        return Cache::remember(
+        $baseCompanyIds = Cache::remember(
             "org-scope:company-ids:{$user->id}",
             now()->addMinutes(5),
             function () use ($user): ?array {
@@ -86,11 +88,60 @@ class ScopeResolver
                 return $companyIds->filter()->unique()->values()->all();
             }
         );
+
+        return $this->narrowCompanyIdsByActiveCompany($baseCompanyIds);
     }
 
     public function forgetCacheFor(User $user): void
     {
         Cache::forget("org-scope:branch-ids:{$user->id}");
         Cache::forget("org-scope:company-ids:{$user->id}");
+    }
+
+    /**
+     * Narrow a user's base branch-id scope down to the single company they
+     * are currently "viewing as" via the sidebar company switcher, if any.
+     * The override is validated against the user's own scope by the
+     * ApplyActiveCompanyScope middleware before it ever reaches here, so
+     * this only ever narrows access — it can never widen it.
+     *
+     * @param  list<int>|null  $baseBranchIds
+     * @return list<int>|null
+     */
+    private function narrowBranchIdsByActiveCompany(?array $baseBranchIds): ?array
+    {
+        $active = app(ActiveCompanyContext::class);
+
+        if ($active->companyId() === null) {
+            return $baseBranchIds;
+        }
+
+        $activeBranchIds = $active->branchIds() ?? [];
+
+        if ($baseBranchIds === null) {
+            return $activeBranchIds;
+        }
+
+        return array_values(array_intersect($baseBranchIds, $activeBranchIds));
+    }
+
+    /**
+     * @param  list<int>|null  $baseCompanyIds
+     * @return list<int>|null
+     */
+    private function narrowCompanyIdsByActiveCompany(?array $baseCompanyIds): ?array
+    {
+        $active = app(ActiveCompanyContext::class);
+        $activeCompanyId = $active->companyId();
+
+        if ($activeCompanyId === null) {
+            return $baseCompanyIds;
+        }
+
+        if ($baseCompanyIds === null || in_array($activeCompanyId, $baseCompanyIds, true)) {
+            return [$activeCompanyId];
+        }
+
+        return [];
     }
 }

@@ -8,7 +8,7 @@ use App\Modules\Procurement\Http\Controllers\Api\V1\SupplierItemController;
 use App\Modules\Procurement\Http\Controllers\Api\V1\UnitOfMeasureController;
 use Illuminate\Support\Facades\Route;
 
-Route::middleware('auth:sanctum')->group(function (): void {
+Route::middleware('org-auth')->group(function (): void {
     Route::get('product-categories', [ProductCategoryController::class, 'index']);
     Route::post('product-categories', [ProductCategoryController::class, 'store']);
 

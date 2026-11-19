@@ -4,6 +4,7 @@ namespace App\Modules\Access;
 
 use App\Models\User;
 use App\Modules\Access\Policies\UserPolicy;
+use App\Modules\Access\Services\ActiveCompanyContext;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 
@@ -14,7 +15,7 @@ class AccessServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        $this->app->singleton(ActiveCompanyContext::class);
     }
 
     /**
