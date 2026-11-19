@@ -12,7 +12,7 @@ class ProductCategoryController extends Controller
     public function index(): JsonResponse
     {
         return response()->json([
-            'data' => ProductCategory::query()->orderBy('name')->get(),
+            'data' => ProductCategory::query()->orderBy('sort_order')->orderBy('name')->get(),
         ]);
     }
 
@@ -24,6 +24,7 @@ class ProductCategoryController extends Controller
             'parent_id' => ['nullable', 'integer', 'exists:product_categories,id'],
             'code' => ['required', 'string', 'max:30', 'unique:product_categories,code'],
             'name' => ['required', 'string', 'max:255'],
+            'sort_order' => ['nullable', 'integer'],
         ]);
 
         $category = ProductCategory::create($data);

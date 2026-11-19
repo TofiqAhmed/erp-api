@@ -21,27 +21,34 @@ class ProcurementSeeder extends Seeder
         UnitOfMeasure::create(['code' => 'BAG', 'name' => 'Bag', 'conversion_factor' => 1]);
         $ctn = UnitOfMeasure::create(['code' => 'CTN', 'name' => 'Carton', 'conversion_factor' => 1]);
 
-        $rice = ProductCategory::create(['code' => 'RICE', 'name' => 'Rice']);
-        $lentils = ProductCategory::create(['code' => 'LENTILS', 'name' => 'Lentils']);
-        $spices = ProductCategory::create(['code' => 'SEED_SPICES', 'name' => 'Seeds & Spices']);
-        $general = ProductCategory::create(['code' => 'GENERAL_ITEMS', 'name' => 'General Items']);
-
-        // The rest of Reham Food's real Tally "Stock Groups" (their term for
-        // product categories), added here with no demo products of their
-        // own so a fresh install's category list matches production.
-        // "Fixed Assets" is deliberately excluded — it's a Tally accounting
-        // classification, not a trade product category.
-        foreach ([
+        // Reham Food's real Tally "Stock Groups" (their term for product
+        // categories), in this exact order — matches Tally's own listing
+        // 1:1, including "Fixed Assets" even though only Rice/Lentils/
+        // Seeds & Spices/General Items get demo products below.
+        $categoryDefs = [
             ['code' => 'COFFEE_TEA', 'name' => 'Coffee & Tea'],
             ['code' => 'OILS', 'name' => 'Cooking Oils'],
             ['code' => 'DRY_FRUITS', 'name' => 'Dry Fruits & Nuts'],
+            ['code' => 'FIXED_ASSETS', 'name' => 'Fixed Assets'],
+            ['code' => 'GENERAL_ITEMS', 'name' => 'General Items'],
             ['code' => 'GHEE', 'name' => 'Ghee'],
+            ['code' => 'LENTILS', 'name' => 'Lentils'],
             ['code' => 'MILK_POWDER', 'name' => 'Milk & Powder'],
             ['code' => 'OVIJAT', 'name' => 'OVIJAT'],
+            ['code' => 'RICE', 'name' => 'Rice'],
+            ['code' => 'SEED_SPICES', 'name' => 'Seeds & Spices'],
             ['code' => 'REHAM_SPICES', 'name' => 'Reham Spices'],
-        ] as $category) {
-            ProductCategory::create($category);
+        ];
+
+        $categories = [];
+        foreach ($categoryDefs as $index => $def) {
+            $categories[$def['code']] = ProductCategory::create([...$def, 'sort_order' => $index + 1]);
         }
+
+        $rice = $categories['RICE'];
+        $lentils = $categories['LENTILS'];
+        $spices = $categories['SEED_SPICES'];
+        $general = $categories['GENERAL_ITEMS'];
 
         $products = [
             ['category_id' => $rice->id, 'sku' => 'RICE-LAHORI-40KG', 'name' => 'Lahori Biryani Rice 40KG', 'default_uom_id' => $kg->id],
