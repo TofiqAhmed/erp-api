@@ -5,6 +5,7 @@ namespace App\Modules\Access\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Modules\Access\Http\Requests\LoginRequest;
+use App\Modules\Access\Services\ScopeResolver;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -15,7 +16,7 @@ use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
-    public function login(LoginRequest $request): JsonResponse
+    public function login(LoginRequest $request, ScopeResolver $scopeResolver): JsonResponse
     {
         $throttleKey = Str::lower($request->string('email')).'|'.$request->ip();
 
@@ -40,7 +41,7 @@ class AuthController extends Controller
         RateLimiter::clear($throttleKey);
         $request->session()->regenerate();
 
-        return $this->me($request);
+        return $this->me($request, $scopeResolver);
     }
 
     public function logout(Request $request): JsonResponse
@@ -52,15 +53,23 @@ class AuthController extends Controller
         return response()->json(['message' => __('Logged out.')]);
     }
 
-    public function me(Request $request): JsonResponse
+    public function me(Request $request, ScopeResolver $scopeResolver): JsonResponse
     {
         /** @var User $user */
         $user = $request->user();
+        $user->load(['company:id,name', 'branch:id,name,code', 'departments:id,name', 'orgScopeAssignments']);
+
+        $branchIds = $scopeResolver->accessibleBranchIds($user);
 
         return response()->json([
             'user' => $user->only(['id', 'name', 'email']),
+            'company' => $user->company,
+            'branch' => $user->branch,
+            'departments' => $user->departments,
             'roles' => $user->getRoleNames(),
             'permissions' => $user->getAllPermissions()->pluck('name'),
+            'org_scope' => $user->orgScopeAssignments->map->only(['scope_type', 'scope_id']),
+            'accessible_branch_ids' => $branchIds,
         ]);
     }
 }

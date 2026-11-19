@@ -1,0 +1,43 @@
+<?php
+
+namespace App\Modules\Access\Http\Requests;
+
+use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Foundation\Http\FormRequest;
+
+class UpdateUserRequest extends FormRequest
+{
+    /**
+     * Determine if the user is authorized to make this request.
+     */
+    public function authorize(): bool
+    {
+        return $this->user()->can('update', $this->route('user'));
+    }
+
+    /**
+     * Get the validation rules that apply to the request.
+     *
+     * @return array<string, ValidationRule|array<mixed>|string>
+     */
+    public function rules(): array
+    {
+        $user = $this->route('user');
+
+        return [
+            'name' => ['sometimes', 'string', 'max:255'],
+            'email' => ['sometimes', 'email', 'max:255', 'unique:users,email,'.$user->id],
+            'password' => ['sometimes', 'string', 'min:8'],
+            'employee_code' => ['nullable', 'string', 'max:255'],
+            'company_id' => ['nullable', 'integer', 'exists:companies,id'],
+            'branch_id' => ['nullable', 'integer', 'exists:branches,id'],
+            'is_active' => ['sometimes', 'boolean'],
+            'role' => ['sometimes', 'string', 'exists:roles,name'],
+            'department_ids' => ['sometimes', 'array'],
+            'department_ids.*' => ['integer', 'exists:departments,id'],
+            'org_scope' => ['sometimes', 'array'],
+            'org_scope.scope_type' => ['required_with:org_scope', 'in:global,region,country,company,branch'],
+            'org_scope.scope_id' => ['nullable', 'integer'],
+        ];
+    }
+}

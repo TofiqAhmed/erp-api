@@ -1,0 +1,17 @@
+<?php
+
+use App\Modules\Organization\Http\Controllers\Api\V1\BranchController;
+use App\Modules\Organization\Http\Controllers\Api\V1\DepartmentController;
+use App\Modules\Organization\Http\Controllers\Api\V1\LookupController;
+use Illuminate\Support\Facades\Route;
+
+Route::middleware('auth:sanctum')->group(function (): void {
+    Route::get('lookups/regions', [LookupController::class, 'regions']);
+    Route::get('lookups/countries', [LookupController::class, 'countries']);
+    Route::get('lookups/currencies', [LookupController::class, 'currencies']);
+    Route::get('lookups/companies', [LookupController::class, 'companies']);
+
+    Route::apiResource('branches', BranchController::class);
+    Route::get('departments', [DepartmentController::class, 'index']);
+    Route::post('departments', [DepartmentController::class, 'store']);
+});
