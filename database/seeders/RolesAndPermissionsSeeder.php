@@ -60,6 +60,29 @@ class RolesAndPermissionsSeeder extends Seeder
         'Finance Viewer' => [
             'purchase-orders.view', 'shipments.view', 'reports.view',
         ],
+
+        // Front-line operational roles, one per real department. Several of
+        // these (Sales, Tally invoicing/cash collection, driving/loading)
+        // don't have a dedicated module in this system yet — Sales/CRM and
+        // Distribution are later-phase work, and Tally itself stays the
+        // system of record for invoicing. These roles exist now as the RBAC
+        // foundation (so the org chart is representable today) and are
+        // deliberately minimal until those modules are built.
+        'Sales Executive' => [
+            'products.view', 'reports.view',
+        ],
+        'Sales Invoicing & Cash Officer' => [
+            'purchase-orders.view', 'shipments.view', 'reports.view',
+        ],
+        'Warehouse Staff' => [
+            'inventory.view', 'inventory.receive',
+        ],
+        'Driver' => [
+            'shipments.view',
+        ],
+        'Loader' => [
+            'inventory.view',
+        ],
     ];
 
     /**

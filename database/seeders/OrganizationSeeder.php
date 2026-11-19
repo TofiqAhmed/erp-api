@@ -62,6 +62,8 @@ class OrganizationSeeder extends Seeder
         foreach ($branches as $branch) {
             Department::create(['branch_id' => $branch->id, 'code' => 'PURCHASE', 'name' => 'Purchase / Import']);
             Department::create(['branch_id' => $branch->id, 'code' => 'WAREHOUSE', 'name' => 'Warehouse / Logistics']);
+            Department::create(['branch_id' => $branch->id, 'code' => 'SALES', 'name' => 'Sales']);
+            Department::create(['branch_id' => $branch->id, 'code' => 'FINANCE', 'name' => 'Finance / Accounts']);
         }
     }
 }
