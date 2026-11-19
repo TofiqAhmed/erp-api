@@ -80,9 +80,6 @@ class RolesAndPermissionsSeeder extends Seeder
         'Driver' => [
             'shipments.view',
         ],
-        'Loader' => [
-            'inventory.view',
-        ],
     ];
 
     /**

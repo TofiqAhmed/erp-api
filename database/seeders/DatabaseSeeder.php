@@ -64,9 +64,6 @@ class DatabaseSeeder extends Seeder
 
         $this->makeUser('Tariq Mehmood', 'driver@rehamfood.test', 'Driver',
             ['scope_type' => 'branch', 'scope_id' => $jeddah->id], companyId: $ksaCompany->id, branchId: $jeddah->id);
-
-        $this->makeUser('Shahid Iqbal', 'loader@rehamfood.test', 'Loader',
-            ['scope_type' => 'branch', 'scope_id' => $jeddah->id], companyId: $ksaCompany->id, branchId: $jeddah->id);
     }
 
     /**

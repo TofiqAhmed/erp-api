@@ -29,7 +29,6 @@ class OperationalRolesTest extends TestCase
             'Sales Invoicing & Cash Officer' => ['Sales Invoicing & Cash Officer', ['purchase-orders.view', 'shipments.view', 'reports.view']],
             'Warehouse Staff' => ['Warehouse Staff', ['inventory.view', 'inventory.receive']],
             'Driver' => ['Driver', ['shipments.view']],
-            'Loader' => ['Loader', ['inventory.view']],
         ];
     }
 
