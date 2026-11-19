@@ -9,6 +9,10 @@ use App\Modules\ImportExport\Http\Requests\UpdateShipmentRequest;
 use App\Modules\ImportExport\Http\Resources\ShipmentResource;
 use App\Modules\ImportExport\Models\Container;
 use App\Modules\ImportExport\Models\Shipment;
+use App\Modules\ImportExport\Models\ShipmentItem;
+use App\Modules\Inventory\Http\Requests\ReceiveStockRequest;
+use App\Modules\Inventory\Http\Resources\StockBatchResource;
+use App\Modules\Inventory\Models\StockReceipt;
 use App\Modules\Organization\Models\Branch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -113,5 +117,57 @@ class ShipmentController extends Controller
         });
 
         return (new ShipmentResource($shipment->load(self::RELATIONS)))->response();
+    }
+
+    public function receiveStock(ReceiveStockRequest $request, Shipment $shipment): JsonResponse
+    {
+        $data = $request->validated();
+
+        $batches = DB::transaction(function () use ($data, $shipment, $request) {
+            $batches = [];
+
+            foreach ($data['receipts'] as $receiptData) {
+                $shipmentItem = ShipmentItem::where('shipment_id', $shipment->id)
+                    ->findOrFail($receiptData['shipment_item_id']);
+
+                $stockReceipt = StockReceipt::create([
+                    'warehouse_id' => $data['warehouse_id'],
+                    'shipment_id' => $shipment->id,
+                    'purchase_order_item_id' => $shipmentItem->purchase_order_item_id,
+                    'product_id' => $shipmentItem->product_id,
+                    'received_date' => now()->toDateString(),
+                    'received_by' => $request->user()->id,
+                    'gross_qty' => $shipmentItem->qty,
+                    'uom_id' => $shipmentItem->product->default_uom_id,
+                ]);
+
+                $batch = $stockReceipt->batches()->create([
+                    'product_id' => $shipmentItem->product_id,
+                    'warehouse_id' => $data['warehouse_id'],
+                    'batch_number' => $receiptData['batch_number'],
+                    'qty_received' => $shipmentItem->qty,
+                    'qty_remaining' => $shipmentItem->qty,
+                    'manufacture_date' => $receiptData['manufacture_date'] ?? null,
+                    'expiry_date' => $receiptData['expiry_date'] ?? null,
+                    'unit_cost_sar' => $receiptData['unit_cost_sar'] ?? null,
+                    'status' => 'AVAILABLE',
+                ]);
+
+                $batch->ledgerEntries()->create([
+                    'type' => 'RECEIPT',
+                    'qty_delta' => $shipmentItem->qty,
+                    'balance_after' => $shipmentItem->qty,
+                    'reference_type' => Shipment::class,
+                    'reference_id' => $shipment->id,
+                    'created_by' => $request->user()->id,
+                ]);
+
+                $batches[] = $batch->load(['product', 'warehouse']);
+            }
+
+            return $batches;
+        });
+
+        return StockBatchResource::collection(collect($batches))->response()->setStatusCode(201);
     }
 }

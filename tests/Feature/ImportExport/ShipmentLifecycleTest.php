@@ -11,6 +11,7 @@ use App\Modules\Organization\Models\Region;
 use App\Modules\Procurement\Models\Product;
 use App\Modules\Procurement\Models\ProductCategory;
 use App\Modules\Procurement\Models\Supplier;
+use App\Modules\Procurement\Models\UnitOfMeasure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\Models\Permission;
@@ -43,7 +44,7 @@ class ShipmentLifecycleTest extends TestCase
 
         $this->supplier = Supplier::create(['code' => 'SUP-TEST', 'name' => 'Narpa Narin']);
         $category = ProductCategory::create(['code' => 'RICE', 'name' => 'Rice']);
-        $uom = \App\Modules\Procurement\Models\UnitOfMeasure::create(['code' => 'KG', 'name' => 'Kilogram']);
+        $uom = UnitOfMeasure::create(['code' => 'KG', 'name' => 'Kilogram']);
         $this->product = Product::create(['category_id' => $category->id, 'sku' => 'RICE-TEST', 'name' => 'Test Rice', 'default_uom_id' => $uom->id]);
 
         $role = Role::findOrCreate('Warehouse/Logistics Officer', 'web');

@@ -8,4 +8,5 @@ Route::prefix('v1')->group(function (): void {
     require __DIR__.'/api/v1/access.php';
     require __DIR__.'/api/v1/procurement.php';
     require __DIR__.'/api/v1/import-export.php';
+    require __DIR__.'/api/v1/inventory.php';
 });
