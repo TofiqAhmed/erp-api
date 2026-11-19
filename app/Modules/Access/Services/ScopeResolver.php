@@ -17,7 +17,22 @@ class ScopeResolver
      */
     public function accessibleBranchIds(User $user): ?array
     {
-        $baseBranchIds = Cache::remember(
+        return $this->narrowBranchIdsByActiveCompany($this->trueAccessibleBranchIds($user));
+    }
+
+    /**
+     * Same as accessibleBranchIds(), but ignoring any "viewing as company X"
+     * switcher override — the user's real, underlying scope. Use this for
+     * anything that lists what a user COULD switch to (the switcher's own
+     * candidate lists), never for actual data filtering, or the switcher
+     * would collapse to whatever is currently active and become unable to
+     * switch again.
+     *
+     * @return list<int>|null null means unrestricted (global scope, no filter to apply).
+     */
+    public function trueAccessibleBranchIds(User $user): ?array
+    {
+        return Cache::remember(
             "org-scope:branch-ids:{$user->id}",
             now()->addMinutes(5),
             function () use ($user): ?array {
@@ -47,8 +62,6 @@ class ScopeResolver
                 return $branchIds->unique()->values()->all();
             }
         );
-
-        return $this->narrowBranchIdsByActiveCompany($baseBranchIds);
     }
 
     /**
@@ -60,7 +73,18 @@ class ScopeResolver
      */
     public function accessibleCompanyIds(User $user): ?array
     {
-        $baseCompanyIds = Cache::remember(
+        return $this->narrowCompanyIdsByActiveCompany($this->trueAccessibleCompanyIds($user));
+    }
+
+    /**
+     * Same as accessibleCompanyIds(), but ignoring any "viewing as company X"
+     * switcher override. See trueAccessibleBranchIds() for why this matters.
+     *
+     * @return list<int>|null null means unrestricted (global scope, no filter to apply).
+     */
+    public function trueAccessibleCompanyIds(User $user): ?array
+    {
+        return Cache::remember(
             "org-scope:company-ids:{$user->id}",
             now()->addMinutes(5),
             function () use ($user): ?array {
@@ -88,8 +112,6 @@ class ScopeResolver
                 return $companyIds->filter()->unique()->values()->all();
             }
         );
-
-        return $this->narrowCompanyIdsByActiveCompany($baseCompanyIds);
     }
 
     public function forgetCacheFor(User $user): void

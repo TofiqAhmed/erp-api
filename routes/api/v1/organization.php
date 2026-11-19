@@ -11,6 +11,7 @@ Route::middleware('org-auth')->group(function (): void {
     Route::get('lookups/currencies', [LookupController::class, 'currencies']);
     Route::get('lookups/companies', [LookupController::class, 'companies']);
     Route::get('lookups/my-companies', [LookupController::class, 'myCompanies']);
+    Route::get('lookups/my-branches', [LookupController::class, 'myBranches']);
 
     Route::apiResource('branches', BranchController::class);
     Route::get('departments', [DepartmentController::class, 'index']);

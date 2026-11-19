@@ -216,4 +216,45 @@ class ActiveCompanySwitchTest extends TestCase
             collect($response->json('data'))->pluck('id')->all()
         );
     }
+
+    public function test_my_companies_lookup_stays_full_while_a_company_override_is_active(): void
+    {
+        // Regression: after switching to UK Co, the switcher's own
+        // candidate list must still offer both companies, not collapse to
+        // just the one currently active.
+        $user = User::factory()->create();
+        $user->assignRole('Super Admin');
+        OrgScopeAssignment::create(['user_id' => $user->id, 'scope_type' => 'global']);
+
+        Sanctum::actingAs($user);
+
+        $response = $this->withHeaders(['X-Active-Company-Id' => (string) $this->ukCompany->id])
+            ->getJson('/api/v1/lookups/my-companies')
+            ->assertOk();
+
+        $this->assertEqualsCanonicalizing(
+            [$this->ksaCompany->id, $this->ukCompany->id],
+            collect($response->json('data'))->pluck('id')->all()
+        );
+    }
+
+    public function test_my_branches_lookup_stays_full_while_a_branch_override_is_active(): void
+    {
+        // Regression: after switching to Jeddah, the switcher's own branch
+        // list for KSA Co must still offer both Jeddah and Dammam.
+        $user = User::factory()->create();
+        $user->assignRole('Super Admin');
+        OrgScopeAssignment::create(['user_id' => $user->id, 'scope_type' => 'global']);
+
+        Sanctum::actingAs($user);
+
+        $response = $this->withHeaders(['X-Active-Branch-Id' => (string) $this->jeddahBranch->id])
+            ->getJson('/api/v1/lookups/my-branches?company_id='.$this->ksaCompany->id)
+            ->assertOk();
+
+        $this->assertEqualsCanonicalizing(
+            [$this->jeddahBranch->id, $this->dammamBranch->id],
+            collect($response->json('data'))->pluck('id')->all()
+        );
+    }
 }

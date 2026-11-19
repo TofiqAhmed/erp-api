@@ -5,6 +5,7 @@ namespace App\Modules\Organization\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Modules\Access\Services\ScopeResolver;
+use App\Modules\Organization\Models\Branch;
 use App\Modules\Organization\Models\Company;
 use App\Modules\Organization\Models\Country;
 use App\Modules\Organization\Models\Currency;
@@ -42,13 +43,19 @@ class LookupController extends Controller
      * Companies the current user may switch the sidebar company switcher
      * to, i.e. their own org-scope — not the full company list `companies()`
      * returns for admin forms.
+     *
+     * Deliberately uses trueAccessibleCompanyIds(), not accessibleCompanyIds():
+     * this list must always reflect the user's real underlying scope, never
+     * whatever company they're currently "viewing as" — otherwise, after
+     * switching once, the switcher's own candidate list would collapse to
+     * just the active company and become unable to switch again.
      */
     public function myCompanies(Request $request, ScopeResolver $scopeResolver): JsonResponse
     {
         /** @var User $user */
         $user = $request->user();
 
-        $companyIds = $scopeResolver->accessibleCompanyIds($user);
+        $companyIds = $scopeResolver->trueAccessibleCompanyIds($user);
 
         $query = Company::query()->where('is_active', true);
 
@@ -58,6 +65,31 @@ class LookupController extends Controller
 
         return response()->json([
             'data' => $query->orderBy('name')->get(['id', 'name', 'country_id', 'region_id']),
+        ]);
+    }
+
+    /**
+     * Branches the current user may switch the sidebar switcher to, within
+     * a given company. Same trueAccessibleBranchIds() reasoning as
+     * myCompanies() above — must ignore any active "viewing as" override.
+     */
+    public function myBranches(Request $request, ScopeResolver $scopeResolver): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $branchIds = $scopeResolver->trueAccessibleBranchIds($user);
+
+        $query = Branch::query()
+            ->where('company_id', $request->integer('company_id'))
+            ->where('is_active', true);
+
+        if ($branchIds !== null) {
+            $query->whereIn('id', $branchIds);
+        }
+
+        return response()->json([
+            'data' => $query->orderBy('name')->get(['id', 'name']),
         ]);
     }
 }
