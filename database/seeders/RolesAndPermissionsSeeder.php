@@ -57,9 +57,6 @@ class RolesAndPermissionsSeeder extends Seeder
         'Warehouse/Logistics Officer' => [
             'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive',
         ],
-        'Finance Viewer' => [
-            'purchase-orders.view', 'shipments.view', 'reports.view',
-        ],
 
         // Front-line operational roles, one per real department. Several of
         // these (Sales, Tally invoicing/cash collection, driving/loading)
@@ -68,17 +65,21 @@ class RolesAndPermissionsSeeder extends Seeder
         // system of record for invoicing. These roles exist now as the RBAC
         // foundation (so the org chart is representable today) and are
         // deliberately minimal until those modules are built.
+        'Warehouse Staff' => [
+            'inventory.view', 'inventory.receive',
+        ],
         'Sales Executive' => [
             'products.view', 'reports.view',
         ],
         'Sales Invoicing & Cash Officer' => [
             'purchase-orders.view', 'shipments.view', 'reports.view',
         ],
-        'Warehouse Staff' => [
-            'inventory.view', 'inventory.receive',
-        ],
         'Driver' => [
             'shipments.view',
+        ],
+
+        'Finance Viewer' => [
+            'purchase-orders.view', 'shipments.view', 'reports.view',
         ],
     ];
 

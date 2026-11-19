@@ -10,15 +10,47 @@ use Spatie\Permission\Models\Role;
 
 class RoleController extends Controller
 {
+    /**
+     * Display order for the Roles & Permissions page: top-level authority
+     * first, then department by department (supervisor before front-line
+     * staff), with cross-cutting view-only roles last. Roles aren't always
+     * created in this order (new ones get added to the catalog over time),
+     * so this can't be left to the roles table's own id/insertion order.
+     * Any role not listed here sorts after everything that is.
+     *
+     * @var list<string>
+     */
+    private const DISPLAY_ORDER = [
+        'Super Admin',
+        'CEO',
+        'Regional Director',
+        'Country Manager',
+        'Branch Manager',
+        'Procurement/Import Officer',
+        'Warehouse/Logistics Officer',
+        'Warehouse Staff',
+        'Sales Executive',
+        'Sales Invoicing & Cash Officer',
+        'Driver',
+        'Finance Viewer',
+    ];
+
     public function index(Request $request): JsonResponse
     {
         abort_unless($request->user()->can('organization.manage-roles'), 403);
 
-        $roles = Role::query()->with('permissions:id,name')->get()->map(fn (Role $role) => [
-            'id' => $role->id,
-            'name' => $role->name,
-            'permissions' => $role->permissions->pluck('name'),
-        ]);
+        $roles = Role::query()->with('permissions:id,name')->get()
+            ->sortBy(function (Role $role) {
+                $index = array_search($role->name, self::DISPLAY_ORDER, true);
+
+                return $index === false ? count(self::DISPLAY_ORDER) : $index;
+            })
+            ->values()
+            ->map(fn (Role $role) => [
+                'id' => $role->id,
+                'name' => $role->name,
+                'permissions' => $role->permissions->pluck('name'),
+            ]);
 
         return response()->json(['data' => $roles]);
     }
