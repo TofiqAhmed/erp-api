@@ -95,6 +95,28 @@ class PurchaseOrderLifecycleTest extends TestCase
         ];
     }
 
+    public function test_officer_can_list_purchase_orders(): void
+    {
+        Sanctum::actingAs($this->officer);
+
+        $this->postJson('/api/v1/purchase-orders', $this->poPayload())->assertCreated();
+
+        $this->getJson('/api/v1/purchase-orders')
+            ->assertOk()
+            ->assertJsonCount(1, 'data');
+    }
+
+    public function test_officer_can_list_purchase_orders_filtered_by_status(): void
+    {
+        Sanctum::actingAs($this->officer);
+
+        $this->postJson('/api/v1/purchase-orders', $this->poPayload())->assertCreated();
+
+        $this->getJson('/api/v1/purchase-orders?filter[status]=APPROVED')
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+    }
+
     public function test_procurement_officer_can_create_a_draft_purchase_order_with_computed_totals(): void
     {
         Sanctum::actingAs($this->officer);

@@ -32,12 +32,12 @@ class PurchaseOrderController extends Controller
 
         $orders = QueryBuilder::for(PurchaseOrder::class)
             ->with(['branch', 'supplier', 'currency', 'createdBy'])
-            ->allowedFilters([
+            ->allowedFilters(
                 AllowedFilter::exact('status'),
                 AllowedFilter::exact('supplier_id'),
                 AllowedFilter::exact('branch_id'),
                 'po_number',
-            ])
+            )
             ->allowedSorts('order_date', 'po_number', 'created_at')
             ->defaultSort('-order_date')
             ->paginate($request->integer('per_page', 50));
