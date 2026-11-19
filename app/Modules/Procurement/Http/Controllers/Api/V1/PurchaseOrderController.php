@@ -1,0 +1,205 @@
+<?php
+
+namespace App\Modules\Procurement\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Modules\Access\Services\ApprovalEngine;
+use App\Modules\Access\Services\DocumentNumberGenerator;
+use App\Modules\Organization\Models\Branch;
+use App\Modules\Procurement\Http\Requests\ApprovalActionRequest;
+use App\Modules\Procurement\Http\Requests\StorePurchaseOrderRequest;
+use App\Modules\Procurement\Http\Requests\UpdatePurchaseOrderRequest;
+use App\Modules\Procurement\Http\Resources\PurchaseOrderResource;
+use App\Modules\Procurement\Models\PurchaseOrder;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Spatie\QueryBuilder\AllowedFilter;
+use Spatie\QueryBuilder\QueryBuilder;
+
+class PurchaseOrderController extends Controller
+{
+    private const RELATIONS = ['branch', 'supplier', 'currency', 'createdBy', 'approvedBy', 'items.product', 'items.uom', 'approvalRequests'];
+
+    public function __construct(
+        private readonly DocumentNumberGenerator $numberGenerator,
+        private readonly ApprovalEngine $approvalEngine,
+    ) {}
+
+    public function index(Request $request): JsonResponse
+    {
+        $this->authorize('viewAny', PurchaseOrder::class);
+
+        $orders = QueryBuilder::for(PurchaseOrder::class)
+            ->with(['branch', 'supplier', 'currency', 'createdBy'])
+            ->allowedFilters([
+                AllowedFilter::exact('status'),
+                AllowedFilter::exact('supplier_id'),
+                AllowedFilter::exact('branch_id'),
+                'po_number',
+            ])
+            ->allowedSorts('order_date', 'po_number', 'created_at')
+            ->defaultSort('-order_date')
+            ->paginate($request->integer('per_page', 50));
+
+        return PurchaseOrderResource::collection($orders)->response();
+    }
+
+    public function show(PurchaseOrder $purchaseOrder): JsonResponse
+    {
+        $this->authorize('view', $purchaseOrder);
+
+        return (new PurchaseOrderResource($purchaseOrder->load(self::RELATIONS)))->response();
+    }
+
+    public function store(StorePurchaseOrderRequest $request): JsonResponse
+    {
+        $data = $request->validated();
+        $branch = Branch::findOrFail($data['branch_id']);
+
+        $purchaseOrder = DB::transaction(function () use ($data, $branch, $request) {
+            $itemsTotal = collect($data['items'])->sum(fn ($item) => $item['qty'] * $item['price_per_unit']);
+            $warSurcharge = $data['war_surcharge_amount'] ?? 0;
+            $exchangeRate = $data['exchange_rate_to_sar'];
+
+            $purchaseOrder = PurchaseOrder::create([
+                'po_number' => $this->numberGenerator->next($branch, 'PO'),
+                'company_id' => $branch->company_id,
+                'branch_id' => $branch->id,
+                'supplier_id' => $data['supplier_id'],
+                'order_date' => $data['order_date'],
+                'currency_id' => $data['currency_id'],
+                'exchange_rate_to_sar' => $exchangeRate,
+                'war_surcharge_amount' => $warSurcharge,
+                'pi_amount' => $itemsTotal,
+                'total_sar_amount' => ($itemsTotal + $warSurcharge) * $exchangeRate,
+                'payment_type' => $data['payment_type'],
+                'status' => 'DRAFT',
+                'created_by' => $request->user()->id,
+                'notes' => $data['notes'] ?? null,
+            ]);
+
+            foreach ($data['items'] as $itemData) {
+                $item = $purchaseOrder->items()->create([
+                    'product_id' => $itemData['product_id'],
+                    'description' => $itemData['description'] ?? null,
+                    'qty' => $itemData['qty'],
+                    'uom_id' => $itemData['uom_id'],
+                    'price_per_unit' => $itemData['price_per_unit'],
+                    'price_basis' => $itemData['price_basis'],
+                    'currency_id' => $data['currency_id'],
+                    'line_amount' => $itemData['qty'] * $itemData['price_per_unit'],
+                    'packing_description' => $itemData['packing_description'] ?? null,
+                ]);
+
+                foreach ($itemData['packings'] ?? [] as $packing) {
+                    $item->packings()->create($packing);
+                }
+            }
+
+            return $purchaseOrder;
+        });
+
+        return (new PurchaseOrderResource($purchaseOrder->load(self::RELATIONS)))->response()->setStatusCode(201);
+    }
+
+    public function update(UpdatePurchaseOrderRequest $request, PurchaseOrder $purchaseOrder): JsonResponse
+    {
+        $data = $request->validated();
+
+        DB::transaction(function () use ($data, $purchaseOrder) {
+            if (isset($data['items'])) {
+                $itemsTotal = collect($data['items'])->sum(fn ($item) => $item['qty'] * $item['price_per_unit']);
+                $purchaseOrder->items()->delete();
+
+                foreach ($data['items'] as $itemData) {
+                    $purchaseOrder->items()->create([
+                        'product_id' => $itemData['product_id'],
+                        'description' => $itemData['description'] ?? null,
+                        'qty' => $itemData['qty'],
+                        'uom_id' => $itemData['uom_id'],
+                        'price_per_unit' => $itemData['price_per_unit'],
+                        'price_basis' => $itemData['price_basis'],
+                        'currency_id' => $data['currency_id'] ?? $purchaseOrder->currency_id,
+                        'line_amount' => $itemData['qty'] * $itemData['price_per_unit'],
+                        'packing_description' => $itemData['packing_description'] ?? null,
+                    ]);
+                }
+
+                $data['pi_amount'] = $itemsTotal;
+            }
+
+            $warSurcharge = $data['war_surcharge_amount'] ?? $purchaseOrder->war_surcharge_amount;
+            $exchangeRate = $data['exchange_rate_to_sar'] ?? $purchaseOrder->exchange_rate_to_sar;
+            $piAmount = $data['pi_amount'] ?? $purchaseOrder->pi_amount;
+
+            $purchaseOrder->update([
+                ...collect($data)->except(['items'])->all(),
+                'total_sar_amount' => ($piAmount + $warSurcharge) * $exchangeRate,
+            ]);
+        });
+
+        return (new PurchaseOrderResource($purchaseOrder->load(self::RELATIONS)))->response();
+    }
+
+    public function destroy(PurchaseOrder $purchaseOrder): JsonResponse
+    {
+        $this->authorize('delete', $purchaseOrder);
+
+        $purchaseOrder->delete();
+
+        return response()->json(status: 204);
+    }
+
+    public function submit(Request $request, PurchaseOrder $purchaseOrder): JsonResponse
+    {
+        $this->authorize('submit', $purchaseOrder);
+
+        DB::transaction(function () use ($request, $purchaseOrder) {
+            $this->approvalEngine->submit(
+                $purchaseOrder,
+                $request->user(),
+                'purchase_orders',
+                (float) $purchaseOrder->total_sar_amount,
+            );
+
+            $purchaseOrder->update(['status' => 'PENDING_APPROVAL']);
+        });
+
+        return (new PurchaseOrderResource($purchaseOrder->load(self::RELATIONS)))->response();
+    }
+
+    public function approve(ApprovalActionRequest $request, PurchaseOrder $purchaseOrder): JsonResponse
+    {
+        DB::transaction(function () use ($request, $purchaseOrder) {
+            $approvalRequest = $purchaseOrder->latestApprovalRequest();
+
+            $this->approvalEngine->approve($approvalRequest, $request->user(), $request->validated('comment'));
+
+            $purchaseOrder->refresh();
+
+            if ($approvalRequest->fresh()->status === 'approved') {
+                $purchaseOrder->update([
+                    'status' => 'APPROVED',
+                    'approved_by' => $request->user()->id,
+                    'approved_at' => now(),
+                ]);
+            }
+        });
+
+        return (new PurchaseOrderResource($purchaseOrder->load(self::RELATIONS)))->response();
+    }
+
+    public function reject(ApprovalActionRequest $request, PurchaseOrder $purchaseOrder): JsonResponse
+    {
+        DB::transaction(function () use ($request, $purchaseOrder) {
+            $approvalRequest = $purchaseOrder->latestApprovalRequest();
+
+            $this->approvalEngine->reject($approvalRequest, $request->user(), $request->validated('comment'));
+
+            $purchaseOrder->update(['status' => 'REJECTED']);
+        });
+
+        return (new PurchaseOrderResource($purchaseOrder->load(self::RELATIONS)))->response();
+    }
+}
