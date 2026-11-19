@@ -23,6 +23,12 @@ class ActiveCompanySwitchTest extends TestCase
 
     private Company $ukCompany;
 
+    private Branch $jeddahBranch;
+
+    private Branch $dammamBranch;
+
+    private Branch $londonBranch;
+
     private Supplier $ksaOnlySupplier;
 
     private Supplier $ukOnlySupplier;
@@ -40,8 +46,9 @@ class ActiveCompanySwitchTest extends TestCase
         $this->ksaCompany = Company::create(['region_id' => $middleEast->id, 'country_id' => $saudiArabia->id, 'name' => 'KSA Co']);
         $this->ukCompany = Company::create(['region_id' => $europe->id, 'country_id' => $uk->id, 'name' => 'UK Co']);
 
-        Branch::create(['company_id' => $this->ksaCompany->id, 'country_id' => $saudiArabia->id, 'name' => 'Jeddah', 'code' => 'JED', 'type' => 'branch']);
-        Branch::create(['company_id' => $this->ukCompany->id, 'country_id' => $uk->id, 'name' => 'London', 'code' => 'LON', 'type' => 'branch']);
+        $this->jeddahBranch = Branch::create(['company_id' => $this->ksaCompany->id, 'country_id' => $saudiArabia->id, 'name' => 'Jeddah', 'code' => 'JED', 'type' => 'branch']);
+        $this->dammamBranch = Branch::create(['company_id' => $this->ksaCompany->id, 'country_id' => $saudiArabia->id, 'name' => 'Dammam', 'code' => 'DMM', 'type' => 'branch']);
+        $this->londonBranch = Branch::create(['company_id' => $this->ukCompany->id, 'country_id' => $uk->id, 'name' => 'London', 'code' => 'LON', 'type' => 'branch']);
 
         $this->ksaOnlySupplier = Supplier::create(['code' => 'SUP-KSA', 'name' => 'KSA-only Supplier', 'company_id' => $this->ksaCompany->id]);
         $this->ukOnlySupplier = Supplier::create(['code' => 'SUP-UK', 'name' => 'UK-only Supplier', 'company_id' => $this->ukCompany->id]);
@@ -132,6 +139,65 @@ class ActiveCompanySwitchTest extends TestCase
 
         $this->assertEqualsCanonicalizing(
             [$this->ksaCompany->id, $this->ukCompany->id],
+            collect($response->json('data'))->pluck('id')->all()
+        );
+    }
+
+    public function test_global_user_can_switch_to_a_single_branch_within_a_company(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole('Super Admin');
+        OrgScopeAssignment::create(['user_id' => $user->id, 'scope_type' => 'global']);
+
+        Sanctum::actingAs($user);
+
+        $response = $this->withHeaders(['X-Active-Branch-Id' => (string) $this->dammamBranch->id])
+            ->getJson('/api/v1/branches')
+            ->assertOk();
+
+        $this->assertEqualsCanonicalizing(
+            [$this->dammamBranch->id],
+            collect($response->json('data'))->pluck('id')->all()
+        );
+    }
+
+    public function test_branch_header_wins_over_company_header_when_both_sent(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole('Super Admin');
+        OrgScopeAssignment::create(['user_id' => $user->id, 'scope_type' => 'global']);
+
+        Sanctum::actingAs($user);
+
+        $response = $this->withHeaders([
+            'X-Active-Company-Id' => (string) $this->ksaCompany->id,
+            'X-Active-Branch-Id' => (string) $this->jeddahBranch->id,
+        ])
+            ->getJson('/api/v1/branches')
+            ->assertOk();
+
+        $this->assertEqualsCanonicalizing(
+            [$this->jeddahBranch->id],
+            collect($response->json('data'))->pluck('id')->all()
+        );
+    }
+
+    public function test_scoped_user_cannot_switch_to_a_branch_outside_their_scope(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole('Super Admin');
+        OrgScopeAssignment::create(['user_id' => $user->id, 'scope_type' => 'company', 'scope_id' => $this->ksaCompany->id]);
+
+        Sanctum::actingAs($user);
+
+        $response = $this->withHeaders(['X-Active-Branch-Id' => (string) $this->londonBranch->id])
+            ->getJson('/api/v1/branches')
+            ->assertOk();
+
+        // London is outside this user's own (KSA Co) scope, so the header is
+        // ignored and both KSA branches remain visible.
+        $this->assertEqualsCanonicalizing(
+            [$this->jeddahBranch->id, $this->dammamBranch->id],
             collect($response->json('data'))->pluck('id')->all()
         );
     }
