@@ -81,6 +81,26 @@ class ActiveCompanySwitchTest extends TestCase
         $this->assertCount(2, $response->json('data'));
     }
 
+    public function test_non_super_admin_cannot_use_the_header_even_with_global_scope(): void
+    {
+        $user = User::factory()->create();
+        $user->assignRole(Role::findOrCreate('Regional Director', 'web')->givePermissionTo(
+            Permission::findOrCreate('suppliers.view', 'web')
+        ));
+        OrgScopeAssignment::create(['user_id' => $user->id, 'scope_type' => 'global']);
+
+        Sanctum::actingAs($user);
+
+        $response = $this->withHeaders(['X-Active-Company-Id' => (string) $this->ukCompany->id])
+            ->getJson('/api/v1/suppliers')
+            ->assertOk();
+
+        // Only Super Admin may switch companies, so a Regional Director's
+        // header is ignored outright even though their own scope is global
+        // and would otherwise permit viewing UK Co.
+        $this->assertCount(2, $response->json('data'));
+    }
+
     public function test_scoped_user_cannot_use_the_header_to_see_a_company_outside_their_scope(): void
     {
         $user = User::factory()->create();

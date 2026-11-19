@@ -16,12 +16,17 @@ use Symfony\Component\HttpFoundation\Response;
  * that company (per their own org-scope assignments), activates it for the
  * rest of the request. ScopeResolver then narrows every scoped query to it.
  *
+ * Only Super Admin may switch companies at all; the header is ignored for
+ * every other role regardless of their own org-scope assignments.
+ *
  * An invalid or unauthorized company id is silently ignored rather than
  * rejected: this header only ever narrows what the user already sees, so
  * ignoring a bad value and falling back to the user's normal scope is safe.
  */
 class ApplyActiveCompanyScope
 {
+    private const SWITCHER_ROLE = 'Super Admin';
+
     public function __construct(
         private ScopeResolver $scopeResolver,
         private ActiveCompanyContext $activeCompanyContext,
@@ -33,7 +38,7 @@ class ApplyActiveCompanyScope
         $user = $request->user();
         $header = $request->header('X-Active-Company-Id');
 
-        if ($user && is_string($header) && ctype_digit($header)) {
+        if ($user && $user->hasRole(self::SWITCHER_ROLE) && is_string($header) && ctype_digit($header)) {
             $companyId = (int) $header;
             $accessibleCompanyIds = $this->scopeResolver->accessibleCompanyIds($user);
 
