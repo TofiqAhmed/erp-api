@@ -30,7 +30,7 @@ class RolesAndPermissionsSeeder extends Seeder
      */
     private const ROLES = [
         'Super Admin' => ['*'],
-        'Company Admin' => [
+        'CEO' => [
             'organization.manage-branches', 'organization.manage-departments', 'organization.manage-users',
             'suppliers.view', 'suppliers.manage', 'products.view', 'products.manage',
             'purchase-orders.view', 'purchase-orders.create', 'purchase-orders.manage', 'purchase-orders.approve',

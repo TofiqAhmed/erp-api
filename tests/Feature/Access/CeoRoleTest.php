@@ -15,7 +15,7 @@ use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
-class CompanyAdminRoleTest extends TestCase
+class CeoRoleTest extends TestCase
 {
     use RefreshDatabase;
 
@@ -26,9 +26,9 @@ class CompanyAdminRoleTest extends TestCase
         $this->seed(RolesAndPermissionsSeeder::class);
     }
 
-    public function test_company_admin_has_operational_permissions_but_not_role_or_company_management(): void
+    public function test_ceo_has_operational_permissions_but_not_role_or_company_management(): void
     {
-        $role = Role::findByName('Company Admin', 'web');
+        $role = Role::findByName('CEO', 'web');
         $permissions = $role->permissions->pluck('name')->all();
 
         foreach ([
@@ -43,15 +43,15 @@ class CompanyAdminRoleTest extends TestCase
             'inventory.receive',
             'reports.view',
         ] as $expected) {
-            $this->assertContains($expected, $permissions, "Company Admin should have {$expected}.");
+            $this->assertContains($expected, $permissions, "CEO should have {$expected}.");
         }
 
         foreach (['organization.manage-companies', 'organization.manage-roles'] as $forbidden) {
-            $this->assertNotContains($forbidden, $permissions, "Company Admin should NOT have {$forbidden}.");
+            $this->assertNotContains($forbidden, $permissions, "CEO should NOT have {$forbidden}.");
         }
     }
 
-    public function test_company_admin_only_sees_their_own_company_data(): void
+    public function test_ceo_only_sees_their_own_company_data(): void
     {
         $middleEast = Region::create(['code' => 'MEA', 'name' => 'Middle East']);
         $europe = Region::create(['code' => 'EUR', 'name' => 'Europe']);
@@ -70,7 +70,7 @@ class CompanyAdminRoleTest extends TestCase
         Supplier::create(['code' => 'SUP-UK', 'name' => 'UK-only Supplier', 'company_id' => $ukCompany->id]);
 
         $user = User::factory()->create(['company_id' => $ksaCompany->id]);
-        $user->assignRole('Company Admin');
+        $user->assignRole('CEO');
         OrgScopeAssignment::create(['user_id' => $user->id, 'scope_type' => 'company', 'scope_id' => $ksaCompany->id]);
 
         Sanctum::actingAs($user);
