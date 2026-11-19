@@ -32,6 +32,9 @@ class DatabaseSeeder extends Seeder
 
         $this->makeUser('Super Admin', 'admin@rehamfood.test', 'Super Admin', ['scope_type' => 'global']);
 
+        $this->makeUser('Nasser Al-Dosari', 'company.admin@rehamfood.test', 'Company Admin',
+            ['scope_type' => 'company', 'scope_id' => $ksaCompany->id], companyId: $ksaCompany->id);
+
         $this->makeUser('Reem Al-Harbi', 'regional.director@rehamfood.test', 'Regional Director',
             ['scope_type' => 'region', 'scope_id' => $middleEast->id]);
 
