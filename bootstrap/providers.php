@@ -2,10 +2,12 @@
 
 use App\Modules\Access\AccessServiceProvider;
 use App\Modules\Organization\OrganizationServiceProvider;
+use App\Modules\Procurement\ProcurementServiceProvider;
 use App\Providers\AppServiceProvider;
 
 return [
     AccessServiceProvider::class,
     OrganizationServiceProvider::class,
+    ProcurementServiceProvider::class,
     AppServiceProvider::class,
 ];

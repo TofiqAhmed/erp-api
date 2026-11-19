@@ -21,6 +21,7 @@ class DatabaseSeeder extends Seeder
     {
         $this->call(RolesAndPermissionsSeeder::class);
         $this->call(OrganizationSeeder::class);
+        $this->call(ProcurementSeeder::class);
 
         $middleEast = Region::where('code', 'MEA')->firstOrFail();
         $ksaCompany = Company::where('name', 'Reham Food KSA')->firstOrFail();
