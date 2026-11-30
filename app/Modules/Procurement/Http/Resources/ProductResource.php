@@ -17,10 +17,14 @@ class ProductResource extends JsonResource
         return [
             'id' => $this->id,
             'sku' => $this->sku,
+            'part_no' => $this->part_no,
             'name' => $this->name,
             'description' => $this->description,
+            'unit' => $this->unit,
+            'per_unit' => $this->per_unit,
             'shelf_life_days' => $this->shelf_life_days,
             'is_active' => $this->is_active,
+            'weight' => $this->weight,
             'category' => $this->whenLoaded('category', fn () => [
                 'id' => $this->category->id,
                 'code' => $this->category->code,
@@ -31,6 +35,11 @@ class ProductResource extends JsonResource
                 'code' => $this->defaultUom->code,
                 'name' => $this->defaultUom->name,
             ]),
+            'weight_uom' => $this->whenLoaded('weightUom', fn () => $this->weightUom ? [
+                'id' => $this->weightUom->id,
+                'code' => $this->weightUom->code,
+                'name' => $this->weightUom->name,
+            ] : null),
             'created_at' => $this->created_at,
             'updated_at' => $this->updated_at,
         ];

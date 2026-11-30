@@ -25,27 +25,36 @@ class StorePurchaseOrderRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'order_ref' => ['nullable', 'string', 'max:60'],
             'branch_id' => ['required', 'integer', 'exists:branches,id'],
             'supplier_id' => ['required', 'integer', 'exists:suppliers,id'],
             'order_date' => ['required', 'date'],
             'currency_id' => ['required', 'integer', 'exists:currencies,id'],
             'exchange_rate_to_sar' => ['required', 'numeric', 'min:0'],
-            'war_surcharge_amount' => ['sometimes', 'numeric', 'min:0'],
             'payment_type' => ['required', 'in:CASH,CREDIT'],
+            'payment_days' => ['nullable', 'integer', 'min:0'],
+            'incoterm' => ['nullable', 'in:FOB,CNF,CIF,EXW'],
+            'shipping_days' => ['nullable', 'integer', 'min:0'],
+            'container_count' => ['nullable', 'integer', 'min:1'],
             'notes' => ['nullable', 'string'],
 
             'items' => ['required', 'array', 'min:1'],
             'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
             'items.*.description' => ['nullable', 'string', 'max:255'],
             'items.*.qty' => ['required', 'numeric', 'min:0.001'],
+            'items.*.order_qty' => ['nullable', 'numeric', 'min:0'],
             'items.*.uom_id' => ['required', 'integer', 'exists:units_of_measure,id'],
             'items.*.price_per_unit' => ['required', 'numeric', 'min:0'],
-            'items.*.price_basis' => ['required', 'in:PER_MT,PER_BAG'],
+            'items.*.price_basis' => ['required', 'in:PER_MT,PER_BAG,PER_CTN'],
+            'items.*.additional_cost' => ['nullable', 'numeric', 'min:0'],
+            'items.*.freight_amount' => ['nullable', 'numeric', 'min:0'],
+            'items.*.direct_cost' => ['nullable', 'numeric', 'min:0'],
+            'items.*.markup_percent' => ['nullable', 'numeric', 'min:0'],
+            'items.*.selling_price' => ['nullable', 'numeric', 'min:0'],
             'items.*.packing_description' => ['nullable', 'string'],
             'items.*.packings' => ['sometimes', 'array'],
             'items.*.packings.*.pack_weight_value' => ['required_with:items.*.packings', 'numeric', 'min:0'],
-            'items.*.packings.*.pack_weight_uom_id' => ['required_with:items.*.packings', 'integer', 'exists:units_of_measure,id'],
-            'items.*.packings.*.pack_count' => ['required_with:items.*.packings', 'integer', 'min:1'],
+            'items.*.packings.*.pack_weight_unit' => ['sometimes', 'in:KG,PCS'],
         ];
     }
 

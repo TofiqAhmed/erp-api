@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Container extends Model
 {
-    protected $fillable = ['shipment_id', 'container_number', 'qty_declared', 'qty_offloaded', 'unloaded_at', 'unloaded_by'];
+    protected $fillable = ['shipment_id', 'container_number', 'qty_declared', 'qty_offloaded', 'unloaded_at', 'unloaded_by', 'remarks'];
 
     protected function casts(): array
     {
@@ -44,8 +44,23 @@ class Container extends Model
         return Attribute::get(fn () => $this->qty_declared - $this->qty_offloaded);
     }
 
+    /**
+     * EXCESS when more was received than declared, distinct from an exact
+     * COMPLETE match — both count as "done" for the shipment overall, but
+     * EXCESS flags it for review.
+     */
     protected function status(): Attribute
     {
-        return Attribute::get(fn () => $this->qty_offloaded >= $this->qty_declared ? 'COMPLETE' : ($this->qty_offloaded > 0 ? 'PARTIAL' : 'PENDING'));
+        return Attribute::get(function () {
+            if ($this->qty_offloaded > $this->qty_declared) {
+                return 'EXCESS';
+            }
+
+            if ($this->qty_offloaded >= $this->qty_declared && $this->qty_offloaded > 0) {
+                return 'COMPLETE';
+            }
+
+            return $this->qty_offloaded > 0 ? 'PARTIAL' : 'PENDING';
+        });
     }
 }

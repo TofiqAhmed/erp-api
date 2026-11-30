@@ -14,7 +14,7 @@ class RolesAndPermissionsSeeder extends Seeder
      * @var array<string, list<string>>
      */
     private const PERMISSIONS = [
-        'organization' => ['manage-companies', 'manage-branches', 'manage-departments', 'manage-users', 'manage-roles'],
+        'organization' => ['manage-companies', 'manage-branches', 'manage-departments', 'manage-users', 'manage-roles', 'manage-currencies'],
         'suppliers' => ['view', 'manage'],
         'products' => ['view', 'manage'],
         'purchase-orders' => ['view', 'create', 'manage', 'approve'],
@@ -32,6 +32,7 @@ class RolesAndPermissionsSeeder extends Seeder
         'Super Admin' => ['*'],
         'CEO' => [
             'organization.manage-branches', 'organization.manage-departments', 'organization.manage-users',
+            'organization.manage-currencies',
             'suppliers.view', 'suppliers.manage', 'products.view', 'products.manage',
             'purchase-orders.view', 'purchase-orders.create', 'purchase-orders.manage', 'purchase-orders.approve',
             'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive', 'reports.view',

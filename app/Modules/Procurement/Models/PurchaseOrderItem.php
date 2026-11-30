@@ -10,16 +10,23 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class PurchaseOrderItem extends Model
 {
     protected $fillable = [
-        'purchase_order_id', 'product_id', 'description', 'qty', 'uom_id',
+        'purchase_order_id', 'product_id', 'description', 'qty', 'order_qty', 'uom_id',
         'price_per_unit', 'price_basis', 'currency_id', 'line_amount', 'packing_description',
+        'direct_cost', 'markup_percent', 'selling_price', 'additional_cost', 'freight_amount',
     ];
 
     protected function casts(): array
     {
         return [
             'qty' => 'decimal:3',
+            'order_qty' => 'decimal:3',
             'price_per_unit' => 'decimal:4',
             'line_amount' => 'decimal:2',
+            'direct_cost' => 'decimal:4',
+            'markup_percent' => 'decimal:4',
+            'selling_price' => 'decimal:4',
+            'additional_cost' => 'decimal:4',
+            'freight_amount' => 'decimal:4',
         ];
     }
 

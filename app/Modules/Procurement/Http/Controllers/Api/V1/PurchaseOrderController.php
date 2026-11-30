@@ -7,10 +7,13 @@ use App\Modules\Access\Services\ApprovalEngine;
 use App\Modules\Access\Services\DocumentNumberGenerator;
 use App\Modules\Organization\Models\Branch;
 use App\Modules\Procurement\Http\Requests\ApprovalActionRequest;
+use App\Modules\Procurement\Http\Requests\ReviseChargesRequest;
 use App\Modules\Procurement\Http\Requests\StorePurchaseOrderRequest;
 use App\Modules\Procurement\Http\Requests\UpdatePurchaseOrderRequest;
+use App\Modules\Procurement\Http\Requests\UpdateTallyInvoiceNumberRequest;
 use App\Modules\Procurement\Http\Resources\PurchaseOrderResource;
 use App\Modules\Procurement\Models\PurchaseOrder;
+use App\Modules\Procurement\Services\PurchaseOrderChargeRevisionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -19,11 +22,12 @@ use Spatie\QueryBuilder\QueryBuilder;
 
 class PurchaseOrderController extends Controller
 {
-    private const RELATIONS = ['branch', 'supplier', 'currency', 'createdBy', 'approvedBy', 'items.product', 'items.uom', 'approvalRequests'];
+    private const RELATIONS = ['branch', 'supplier', 'currency', 'createdBy', 'approvedBy', 'items.product.category', 'items.uom', 'items.packings', 'approvalRequests', 'documents.uploadedBy', 'shipmentItems.shipment', 'chargeRevisions.revisedBy'];
 
     public function __construct(
         private readonly DocumentNumberGenerator $numberGenerator,
         private readonly ApprovalEngine $approvalEngine,
+        private readonly PurchaseOrderChargeRevisionService $chargeRevisions,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -39,7 +43,7 @@ class PurchaseOrderController extends Controller
                 'po_number',
             )
             ->allowedSorts('order_date', 'po_number', 'created_at')
-            ->defaultSort('-order_date')
+            ->defaultSort('-created_at')
             ->paginate($request->integer('per_page', 50));
 
         return PurchaseOrderResource::collection($orders)->response();
@@ -59,21 +63,24 @@ class PurchaseOrderController extends Controller
 
         $purchaseOrder = DB::transaction(function () use ($data, $branch, $request) {
             $itemsTotal = collect($data['items'])->sum(fn ($item) => $item['qty'] * $item['price_per_unit']);
-            $warSurcharge = $data['war_surcharge_amount'] ?? 0;
             $exchangeRate = $data['exchange_rate_to_sar'];
 
             $purchaseOrder = PurchaseOrder::create([
                 'po_number' => $this->numberGenerator->next($branch, 'PO'),
+                'order_ref' => $data['order_ref'] ?? null,
                 'company_id' => $branch->company_id,
                 'branch_id' => $branch->id,
                 'supplier_id' => $data['supplier_id'],
                 'order_date' => $data['order_date'],
                 'currency_id' => $data['currency_id'],
                 'exchange_rate_to_sar' => $exchangeRate,
-                'war_surcharge_amount' => $warSurcharge,
                 'pi_amount' => $itemsTotal,
-                'total_sar_amount' => ($itemsTotal + $warSurcharge) * $exchangeRate,
+                'total_sar_amount' => $itemsTotal * $exchangeRate,
                 'payment_type' => $data['payment_type'],
+                'payment_days' => $data['payment_days'] ?? null,
+                'incoterm' => $data['incoterm'] ?? null,
+                'shipping_days' => $data['shipping_days'] ?? null,
+                'container_count' => $data['container_count'] ?? null,
                 'status' => 'DRAFT',
                 'created_by' => $request->user()->id,
                 'notes' => $data['notes'] ?? null,
@@ -84,12 +91,18 @@ class PurchaseOrderController extends Controller
                     'product_id' => $itemData['product_id'],
                     'description' => $itemData['description'] ?? null,
                     'qty' => $itemData['qty'],
+                    'order_qty' => $itemData['order_qty'] ?? null,
                     'uom_id' => $itemData['uom_id'],
                     'price_per_unit' => $itemData['price_per_unit'],
                     'price_basis' => $itemData['price_basis'],
                     'currency_id' => $data['currency_id'],
                     'line_amount' => $itemData['qty'] * $itemData['price_per_unit'],
                     'packing_description' => $itemData['packing_description'] ?? null,
+                    'additional_cost' => $itemData['additional_cost'] ?? null,
+                    'freight_amount' => $itemData['freight_amount'] ?? null,
+                    'direct_cost' => $itemData['direct_cost'] ?? null,
+                    'markup_percent' => $itemData['markup_percent'] ?? null,
+                    'selling_price' => $itemData['selling_price'] ?? null,
                 ]);
 
                 foreach ($itemData['packings'] ?? [] as $packing) {
@@ -113,29 +126,38 @@ class PurchaseOrderController extends Controller
                 $purchaseOrder->items()->delete();
 
                 foreach ($data['items'] as $itemData) {
-                    $purchaseOrder->items()->create([
+                    $item = $purchaseOrder->items()->create([
                         'product_id' => $itemData['product_id'],
                         'description' => $itemData['description'] ?? null,
                         'qty' => $itemData['qty'],
+                        'order_qty' => $itemData['order_qty'] ?? null,
                         'uom_id' => $itemData['uom_id'],
                         'price_per_unit' => $itemData['price_per_unit'],
                         'price_basis' => $itemData['price_basis'],
                         'currency_id' => $data['currency_id'] ?? $purchaseOrder->currency_id,
                         'line_amount' => $itemData['qty'] * $itemData['price_per_unit'],
                         'packing_description' => $itemData['packing_description'] ?? null,
+                        'additional_cost' => $itemData['additional_cost'] ?? null,
+                        'freight_amount' => $itemData['freight_amount'] ?? null,
+                        'direct_cost' => $itemData['direct_cost'] ?? null,
+                        'markup_percent' => $itemData['markup_percent'] ?? null,
+                        'selling_price' => $itemData['selling_price'] ?? null,
                     ]);
+
+                    foreach ($itemData['packings'] ?? [] as $packing) {
+                        $item->packings()->create($packing);
+                    }
                 }
 
                 $data['pi_amount'] = $itemsTotal;
             }
 
-            $warSurcharge = $data['war_surcharge_amount'] ?? $purchaseOrder->war_surcharge_amount;
             $exchangeRate = $data['exchange_rate_to_sar'] ?? $purchaseOrder->exchange_rate_to_sar;
             $piAmount = $data['pi_amount'] ?? $purchaseOrder->pi_amount;
 
             $purchaseOrder->update([
                 ...collect($data)->except(['items'])->all(),
-                'total_sar_amount' => ($piAmount + $warSurcharge) * $exchangeRate,
+                'total_sar_amount' => $piAmount * $exchangeRate,
             ]);
         });
 
@@ -149,6 +171,25 @@ class PurchaseOrderController extends Controller
         $purchaseOrder->delete();
 
         return response()->json(status: 204);
+    }
+
+    public function updateTallyInvoiceNumber(UpdateTallyInvoiceNumberRequest $request, PurchaseOrder $purchaseOrder): JsonResponse
+    {
+        $purchaseOrder->update($request->validated());
+
+        return (new PurchaseOrderResource($purchaseOrder->load(self::RELATIONS)))->response();
+    }
+
+    public function reviseCharges(ReviseChargesRequest $request, PurchaseOrder $purchaseOrder): JsonResponse
+    {
+        $this->chargeRevisions->revise(
+            $purchaseOrder,
+            $request->validated('items'),
+            $request->validated('reason'),
+            $request->user(),
+        );
+
+        return (new PurchaseOrderResource($purchaseOrder->load(self::RELATIONS)))->response();
     }
 
     public function submit(Request $request, PurchaseOrder $purchaseOrder): JsonResponse

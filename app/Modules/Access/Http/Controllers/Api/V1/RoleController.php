@@ -3,6 +3,7 @@
 namespace App\Modules\Access\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Access\Models\BranchRolePermission;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Spatie\Permission\Models\Permission;
@@ -39,6 +40,12 @@ class RoleController extends Controller
     {
         abort_unless($request->user()->can('organization.manage-roles'), 403);
 
+        // With a branch, each role shows what applies there.
+        $branchId = $request->validate(['branch_id' => ['nullable', 'integer', 'exists:branches,id']])['branch_id'] ?? null;
+        $overrides = $branchId === null
+            ? collect()
+            : BranchRolePermission::query()->where('branch_id', $branchId)->get()->pluck('permissions', 'role_id');
+
         $roles = Role::query()->with('permissions:id,name')->get()
             ->sortBy(function (Role $role) {
                 $index = array_search($role->name, self::DISPLAY_ORDER, true);
@@ -49,7 +56,8 @@ class RoleController extends Controller
             ->map(fn (Role $role) => [
                 'id' => $role->id,
                 'name' => $role->name,
-                'permissions' => $role->permissions->pluck('name'),
+                'permissions' => $overrides->get($role->id) ?? $role->permissions->pluck('name'),
+                'is_custom' => $overrides->has($role->id),
             ]);
 
         return response()->json(['data' => $roles]);

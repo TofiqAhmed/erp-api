@@ -43,8 +43,37 @@ class DashboardController extends Controller
                 ->groupBy('status')
                 ->get(),
             'monthly_purchase_totals' => $this->monthlyPurchaseTotals(),
+            'purchases_by_branch_this_month' => $this->purchasesByBranchThisMonth(),
             'recent_activity' => $this->recentActivity(),
         ]);
+    }
+
+    /**
+     * This month's approved purchases grouped by branch and the order's own
+     * transaction currency — deliberately NOT converted to SAR. A branch in
+     * the UAE buying in AED and one in the US buying in USD each need to be
+     * seen in their own real currency; only the top-line KPI consolidates
+     * everything into SAR, which stays fixed regardless of display prefs.
+     */
+    private function purchasesByBranchThisMonth(): array
+    {
+        return PurchaseOrder::query()
+            ->where('status', 'APPROVED')
+            ->whereMonth('approved_at', now()->month)
+            ->whereYear('approved_at', now()->year)
+            ->with(['branch.country', 'currency'])
+            ->get()
+            ->groupBy(fn (PurchaseOrder $po) => "{$po->branch_id}-{$po->currency_id}")
+            ->map(fn ($group) => [
+                'branch' => $group->first()->branch?->only(['id', 'name', 'code']),
+                'country' => $group->first()->branch?->country?->only(['id', 'name', 'iso2']),
+                'currency' => $group->first()->currency?->only(['id', 'code', 'symbol']),
+                'total' => (float) $group->sum('pi_amount'),
+                'orders_count' => $group->count(),
+            ])
+            ->sortByDesc('total')
+            ->values()
+            ->all();
     }
 
     /**

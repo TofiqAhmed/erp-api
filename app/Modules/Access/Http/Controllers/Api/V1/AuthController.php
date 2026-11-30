@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Modules\Access\Http\Requests\LoginRequest;
 use App\Modules\Access\Http\Requests\UpdateProfileRequest;
+use App\Modules\Access\Services\PermissionResolver;
 use App\Modules\Access\Services\ScopeResolver;
 use Illuminate\Auth\Events\Lockout;
 use Illuminate\Http\JsonResponse;
@@ -69,7 +70,7 @@ class AuthController extends Controller
             'branch' => $user->branch,
             'departments' => $user->departments,
             'roles' => $user->getRoleNames(),
-            'permissions' => $user->getAllPermissions()->pluck('name'),
+            'permissions' => app(PermissionResolver::class)->permissionsFor($user),
             'org_scope' => $user->orgScopeAssignments->map->only(['scope_type', 'scope_id']),
             'accessible_branch_ids' => $branchIds,
         ]);

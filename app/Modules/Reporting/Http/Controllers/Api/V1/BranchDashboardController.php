@@ -1,0 +1,138 @@
+<?php
+
+namespace App\Modules\Reporting\Http\Controllers\Api\V1;
+
+use App\Http\Controllers\Controller;
+use App\Modules\Inventory\Models\Sale;
+use App\Modules\Inventory\Models\SaleImport;
+use App\Modules\Inventory\Models\StockBatch;
+use App\Modules\Inventory\Models\Warehouse;
+use App\Modules\Procurement\Models\Product;
+use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
+
+class BranchDashboardController extends Controller
+{
+    private const SALES_WINDOW_DAYS = 30;
+
+    private const MAX_ROWS = 2000;
+
+    /**
+     * Stock health and daily sales for the user's own branch.
+     */
+    public function __invoke(Request $request): JsonResponse
+    {
+        abort_unless($request->user()->can('inventory.view'), 403);
+
+        $branchId = $request->user()->branch_id;
+        abort_if($branchId === null, 422, 'Your account is not assigned to a branch.');
+
+        $threshold = (float) ($request->validate(['threshold' => ['nullable', 'numeric', 'min:0']])['threshold'] ?? 10);
+        $stock = $this->stockByProduct($branchId);
+        $low = $stock->filter(fn (float $qty) => $qty <= $threshold);
+
+        return response()->json([
+            'threshold' => $threshold,
+            'counts' => [
+                'products' => $stock->count(),
+                'low' => $low->filter(fn (float $qty) => $qty > 0)->count(),
+                'out' => $low->filter(fn (float $qty) => $qty <= 0)->count(),
+            ],
+            'low_stock' => $this->describe($branchId, $low),
+            'daily_sales' => $this->dailySales($branchId),
+        ]);
+    }
+
+    /**
+     * On-hand quantity of every product the branch has a stock record for,
+     * across all its batches except quarantined ones.
+     *
+     * @return Collection<int, float> keyed by product id
+     */
+    private function stockByProduct(int $branchId): Collection
+    {
+        return StockBatch::query()
+            ->whereIn('warehouse_id', Warehouse::query()->select('id')->where('branch_id', $branchId))
+            ->groupBy('product_id')
+            ->selectRaw("product_id, SUM(CASE WHEN status <> 'QUARANTINE' THEN qty_remaining ELSE 0 END) as qty")
+            ->toBase()
+            ->get()
+            ->mapWithKeys(fn (object $row) => [$row->product_id => round((float) $row->qty, 3)]);
+    }
+
+    /**
+     * Low products, most urgent first: those still selling, ordered by how few
+     * days their stock will last, then the rest.
+     *
+     * @param  Collection<int, float>  $low
+     * @return array<int, array<string, mixed>>
+     */
+    private function describe(int $branchId, Collection $low): array
+    {
+        // The window ends at the latest uploaded day, which may lag behind today.
+        $latest = SaleImport::query()->where('branch_id', $branchId)->max('sale_date');
+        $from = $latest === null ? null : Carbon::parse($latest)->subDays(self::SALES_WINDOW_DAYS - 1)->toDateString();
+        $uploadedDays = $from === null ? 0 : SaleImport::query()->where('branch_id', $branchId)->whereDate('sale_date', '>=', $from)->count();
+
+        $sold = $from === null ? collect() : Sale::query()
+            ->where('branch_id', $branchId)
+            ->whereDate('sale_date', '>=', $from)
+            ->groupBy('product_id')
+            ->selectRaw('product_id, SUM(qty) as qty')
+            ->toBase()
+            ->get()
+            ->pluck('qty', 'product_id');
+
+        $products = Product::query()->whereKey($low->keys())->get(['id', 'name', 'part_no', 'unit'])->keyBy('id');
+
+        return $low->map(function (float $qty, int $productId) use ($products, $sold, $uploadedDays): array {
+            $soldQty = (float) ($sold[$productId] ?? 0);
+            $perDay = $uploadedDays > 0 ? $soldQty / $uploadedDays : 0.0;
+
+            return [
+                'id' => $productId,
+                'name' => $products->get($productId)?->name,
+                'part_no' => $products->get($productId)?->part_no,
+                'unit' => $products->get($productId)?->unit,
+                'stock' => $qty,
+                'sold_recently' => round($soldQty, 3),
+                'days_left' => $perDay > 0 ? round(max($qty, 0) / $perDay, 1) : null,
+            ];
+        })
+            ->sortBy([
+                fn (array $a, array $b) => ($a['days_left'] === null) <=> ($b['days_left'] === null),
+                fn (array $a, array $b) => $a['days_left'] <=> $b['days_left'],
+                fn (array $a, array $b) => $b['sold_recently'] <=> $a['sold_recently'],
+                fn (array $a, array $b) => $a['stock'] <=> $b['stock'],
+            ])
+            ->take(self::MAX_ROWS)
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Totals of the last 14 uploaded sale days, oldest first.
+     *
+     * @return array<int, array{date: string, value: float, gross_profit: float}>
+     */
+    private function dailySales(int $branchId): array
+    {
+        return SaleImport::query()
+            ->where('branch_id', $branchId)
+            ->withSum('sales as value_sum', 'value')
+            ->withSum('sales as gross_profit_sum', 'gross_profit')
+            ->orderByDesc('sale_date')
+            ->limit(14)
+            ->get()
+            ->reverse()
+            ->map(fn (SaleImport $import) => [
+                'date' => $import->sale_date->format('Y-m-d'),
+                'value' => round((float) $import->getAttribute('value_sum'), 2),
+                'gross_profit' => round((float) $import->getAttribute('gross_profit_sum'), 2),
+            ])
+            ->values()
+            ->all();
+    }
+}

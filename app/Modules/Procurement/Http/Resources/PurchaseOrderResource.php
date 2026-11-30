@@ -17,11 +17,16 @@ class PurchaseOrderResource extends JsonResource
         return [
             'id' => $this->id,
             'po_number' => $this->po_number,
+            'order_ref' => $this->order_ref,
+            'tally_invoice_number' => $this->tally_invoice_number,
             'order_date' => $this->order_date,
             'payment_type' => $this->payment_type,
+            'payment_days' => $this->payment_days,
+            'incoterm' => $this->incoterm,
+            'shipping_days' => $this->shipping_days,
+            'container_count' => $this->container_count,
             'status' => $this->status,
             'exchange_rate_to_sar' => $this->exchange_rate_to_sar,
-            'war_surcharge_amount' => $this->war_surcharge_amount,
             'pi_amount' => $this->pi_amount,
             'total_sar_amount' => $this->total_sar_amount,
             'notes' => $this->notes,
@@ -33,15 +38,49 @@ class PurchaseOrderResource extends JsonResource
             'approved_at' => $this->approved_at,
             'items' => $this->whenLoaded('items', fn () => $this->items->map(fn ($item) => [
                 'id' => $item->id,
-                'product' => $item->relationLoaded('product') ? $item->product->only(['id', 'sku', 'name']) : null,
+                'product' => $item->relationLoaded('product') ? [
+                    ...$item->product->only(['id', 'sku', 'name']),
+                    'category' => $item->product->relationLoaded('category')
+                        ? $item->product->category?->only(['id', 'name'])
+                        : null,
+                ] : null,
                 'description' => $item->description,
                 'qty' => $item->qty,
+                'order_qty' => $item->order_qty,
                 'uom' => $item->relationLoaded('uom') ? $item->uom->only(['id', 'code']) : null,
                 'price_per_unit' => $item->price_per_unit,
                 'price_basis' => $item->price_basis,
                 'line_amount' => $item->line_amount,
+                'additional_cost' => $item->additional_cost,
+                'freight_amount' => $item->freight_amount,
+                'direct_cost' => $item->direct_cost,
+                'markup_percent' => $item->markup_percent,
+                'selling_price' => $item->selling_price,
                 'packing_description' => $item->packing_description,
+                'packings' => $item->relationLoaded('packings') ? $item->packings->map(fn ($packing) => [
+                    'id' => $packing->id,
+                    'pack_weight_value' => $packing->pack_weight_value,
+                    'pack_weight_unit' => $packing->pack_weight_unit,
+                ]) : [],
             ])),
+            // Newest first.
+            'charge_revisions' => $this->whenLoaded('chargeRevisions', fn () => $this->chargeRevisions
+                ->sortByDesc('id')
+                ->values()
+                ->map(fn ($revision) => [
+                    'id' => $revision->id,
+                    'reason' => $revision->reason,
+                    'changes' => $revision->changes,
+                    'revised_by' => $revision->revisedBy?->only(['id', 'name']),
+                    'created_at' => $revision->created_at,
+                ])),
+            'documents' => $this->whenLoaded('documents', fn () => PurchaseOrderDocumentResource::collection($this->documents)),
+            'shipments' => $this->when($this->relationLoaded('shipmentItems'), fn () => $this->shipmentItems
+                ->pluck('shipment')
+                ->filter()
+                ->unique('id')
+                ->values()
+                ->map(fn ($shipment) => $shipment->only(['id', 'bl_number', 'status', 'eta_date']))),
             'current_approval_request' => $this->whenLoaded('approvalRequests', function () {
                 $request = $this->approvalRequests->sortByDesc('requested_at')->first();
 

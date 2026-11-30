@@ -28,6 +28,8 @@ class StoreProductRequest extends FormRequest
             'name' => ['required', 'string', 'max:255'],
             'description' => ['nullable', 'string'],
             'default_uom_id' => ['required', 'integer', 'exists:units_of_measure,id'],
+            'weight' => ['nullable', 'numeric', 'min:0'],
+            'weight_uom_id' => ['nullable', 'integer', 'exists:units_of_measure,id'],
             'shelf_life_days' => ['nullable', 'integer', 'min:0'],
             'is_active' => ['sometimes', 'boolean'],
         ];

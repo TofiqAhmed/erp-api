@@ -6,10 +6,12 @@ use App\Models\User;
 use App\Modules\Access\Concerns\HasOrgScope;
 use App\Modules\Organization\Models\Branch;
 use App\Modules\Organization\Models\Company;
+use App\Modules\Procurement\Models\PurchaseOrder;
 use App\Modules\Procurement\Models\Supplier;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Collection;
 use Spatie\Activitylog\LogOptions;
 use Spatie\Activitylog\Traits\LogsActivity;
 
@@ -26,14 +28,16 @@ class Shipment extends Model
     }
 
     protected $fillable = [
-        'bl_number', 'supplier_id', 'company_id', 'branch_id',
-        'fasah_number', 'status', 'eta_date', 'created_by',
+        'bl_number', 'bl_date', 'supplier_id', 'company_id', 'branch_id',
+        'fasah_number', 'status', 'eta_date', 'payment_due_date', 'created_by',
     ];
 
     protected function casts(): array
     {
         return [
+            'bl_date' => 'date',
             'eta_date' => 'date',
+            'payment_due_date' => 'date',
         ];
     }
 
@@ -102,5 +106,29 @@ class Shipment extends Model
         }
 
         $this->update(['status' => $status]);
+
+        $this->relatedPurchaseOrders()->each(fn (PurchaseOrder $purchaseOrder) => $purchaseOrder->recomputeShipmentStatus());
+    }
+
+    /**
+     * Purchase orders whose line items this shipment's items were booked against.
+     *
+     * @return Collection<int, PurchaseOrder>
+     */
+    public function relatedPurchaseOrders(): Collection
+    {
+        $purchaseOrderIds = $this->items()
+            ->whereNotNull('purchase_order_item_id')
+            ->with('purchaseOrderItem:id,purchase_order_id')
+            ->get()
+            ->pluck('purchaseOrderItem.purchase_order_id')
+            ->filter()
+            ->unique();
+
+        if ($purchaseOrderIds->isEmpty()) {
+            return new Collection;
+        }
+
+        return PurchaseOrder::whereIn('id', $purchaseOrderIds)->get();
     }
 }

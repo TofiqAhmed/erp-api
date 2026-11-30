@@ -130,7 +130,6 @@ class NormalizeLegacyData extends Command
                 'order_date' => $orderDate,
                 'currency_id' => $currency->id,
                 'exchange_rate_to_sar' => $exchangeRate,
-                'war_surcharge_amount' => $warSurcharge,
                 'pi_amount' => $piAmount,
                 'total_sar_amount' => $sarAmount ?: round(($piAmount + $warSurcharge) * $exchangeRate, 2),
                 'payment_type' => $paymentType,

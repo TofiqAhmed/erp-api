@@ -7,7 +7,15 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Currency extends Model
 {
-    protected $fillable = ['code', 'name', 'symbol', 'decimal_places'];
+    protected $fillable = ['code', 'name', 'symbol', 'decimal_places', 'exchange_rate_to_sar', 'is_default'];
+
+    protected function casts(): array
+    {
+        return [
+            'exchange_rate_to_sar' => 'decimal:6',
+            'is_default' => 'boolean',
+        ];
+    }
 
     /**
      * @return HasMany<Country, $this>

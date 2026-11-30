@@ -115,6 +115,54 @@ class DashboardSummaryTest extends TestCase
         $this->assertNotEmpty($response->json('recent_activity'));
     }
 
+    public function test_purchases_by_branch_breaks_down_by_each_branchs_own_currency(): void
+    {
+        $region = Region::create(['code' => 'GULF', 'name' => 'Gulf']);
+        $uae = Country::create(['iso2' => 'AE', 'iso3' => 'ARE', 'name' => 'United Arab Emirates', 'region_id' => $region->id]);
+        $usCountry = Country::create(['iso2' => 'US', 'iso3' => 'USA', 'name' => 'United States', 'region_id' => $region->id]);
+
+        $groupCompany = Company::create(['region_id' => $region->id, 'country_id' => $uae->id, 'name' => 'Group Co']);
+        $dubaiBranch = Branch::create(['company_id' => $groupCompany->id, 'country_id' => $uae->id, 'name' => 'Dubai', 'code' => 'DXB', 'type' => 'branch']);
+        $usBranch = Branch::create(['company_id' => $groupCompany->id, 'country_id' => $usCountry->id, 'name' => 'New York', 'code' => 'NYC', 'type' => 'branch']);
+
+        $aed = Currency::create(['code' => 'AED', 'name' => 'UAE Dirham', 'symbol' => 'AED']);
+        $usd = Currency::create(['code' => 'USD', 'name' => 'US Dollar', 'symbol' => '$']);
+        $supplier = Supplier::create(['code' => 'SUP-GULF', 'name' => 'Gulf Supplier']);
+
+        $makeApproved = fn (Branch $branch, Currency $currency, float $piAmount) => PurchaseOrder::create([
+            'po_number' => "PO-{$branch->code}-".uniqid(),
+            'company_id' => $groupCompany->id,
+            'branch_id' => $branch->id,
+            'supplier_id' => $supplier->id,
+            'order_date' => now(),
+            'currency_id' => $currency->id,
+            'payment_type' => 'CASH',
+            'status' => 'APPROVED',
+            'approved_at' => now(),
+            'pi_amount' => $piAmount,
+            'total_sar_amount' => $piAmount * 3.76,
+            'created_by' => User::factory()->create()->id,
+        ]);
+
+        $makeApproved($dubaiBranch, $aed, 1000);
+        $makeApproved($usBranch, $usd, 500);
+
+        $user = User::factory()->create();
+        OrgScopeAssignment::create(['user_id' => $user->id, 'scope_type' => 'global']);
+        Sanctum::actingAs($user);
+
+        $breakdown = $this->getJson('/api/v1/dashboard/summary')
+            ->assertOk()
+            ->json('purchases_by_branch_this_month');
+
+        $byBranchCode = collect($breakdown)->keyBy(fn ($row) => $row['branch']['code']);
+
+        $this->assertSame('AED', $byBranchCode['DXB']['currency']['code']);
+        $this->assertEquals(1000, $byBranchCode['DXB']['total']);
+        $this->assertSame('USD', $byBranchCode['NYC']['currency']['code']);
+        $this->assertEquals(500, $byBranchCode['NYC']['total']);
+    }
+
     public function test_branch_scoped_user_only_sees_activity_for_their_own_branch(): void
     {
         $role = Role::findOrCreate('Branch Manager', 'web');

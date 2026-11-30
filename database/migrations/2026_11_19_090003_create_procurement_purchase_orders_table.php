@@ -26,7 +26,7 @@ return new class extends Migration
             $table->enum('payment_type', ['CASH', 'CREDIT']);
             $table->enum('status', [
                 'DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'REJECTED',
-                'PARTIALLY_SHIPPED', 'COMPLETED', 'CANCELLED',
+                'SHIPPED', 'PARTIALLY_SHIPPED', 'COMPLETED', 'CANCELLED',
             ])->default('DRAFT');
             $table->foreignId('created_by')->constrained('users')->restrictOnDelete();
             $table->foreignId('approved_by')->nullable()->constrained('users')->nullOnDelete();

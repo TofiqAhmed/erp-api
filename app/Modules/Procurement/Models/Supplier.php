@@ -13,13 +13,14 @@ class Supplier extends Model
 {
     protected $fillable = [
         'company_id', 'code', 'name', 'country_id', 'contact_name', 'phone',
-        'email', 'address', 'currency_id', 'payment_terms', 'is_active',
+        'email', 'address', 'currency_id', 'payment_terms', 'payment_days', 'is_active',
     ];
 
     protected function casts(): array
     {
         return [
             'is_active' => 'boolean',
+            'payment_days' => 'integer',
         ];
     }
 

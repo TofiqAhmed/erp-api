@@ -9,13 +9,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 class Product extends Model
 {
     protected $fillable = [
-        'category_id', 'sku', 'name', 'description', 'default_uom_id', 'shelf_life_days', 'is_active',
+        'category_id', 'sku', 'part_no', 'name', 'description', 'unit', 'per_unit', 'default_uom_id', 'weight', 'weight_uom_id', 'shelf_life_days', 'is_active',
     ];
 
     protected function casts(): array
     {
         return [
             'is_active' => 'boolean',
+            'weight' => 'decimal:3',
         ];
     }
 
@@ -33,6 +34,14 @@ class Product extends Model
     public function defaultUom(): BelongsTo
     {
         return $this->belongsTo(UnitOfMeasure::class, 'default_uom_id');
+    }
+
+    /**
+     * @return BelongsTo<UnitOfMeasure, $this>
+     */
+    public function weightUom(): BelongsTo
+    {
+        return $this->belongsTo(UnitOfMeasure::class, 'weight_uom_id');
     }
 
     /**

@@ -35,6 +35,7 @@ class UpdateSupplierRequest extends FormRequest
             'address' => ['nullable', 'string'],
             'currency_id' => ['nullable', 'integer', 'exists:currencies,id'],
             'payment_terms' => ['nullable', 'string', 'max:255'],
+            'payment_days' => ['nullable', 'integer', 'min:1'],
             'is_active' => ['sometimes', 'boolean'],
         ];
     }

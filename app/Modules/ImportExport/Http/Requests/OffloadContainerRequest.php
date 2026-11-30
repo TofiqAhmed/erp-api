@@ -25,6 +25,9 @@ class OffloadContainerRequest extends FormRequest
         return [
             // Omit entirely to mark the container fully offloaded.
             'qty_offloaded' => ['sometimes', 'numeric', 'min:0'],
+            // Omit entirely to default to now.
+            'unloaded_at' => ['sometimes', 'date'],
+            'remarks' => ['nullable', 'string', 'max:1000'],
         ];
     }
 }

@@ -9,7 +9,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ShipmentItem extends Model
 {
-    protected $fillable = ['shipment_id', 'purchase_order_item_id', 'product_id', 'item_description', 'packing_description', 'qty'];
+    protected $fillable = [
+        'shipment_id', 'purchase_order_item_id', 'product_id', 'item_description', 'qty',
+    ];
 
     protected function casts(): array
     {

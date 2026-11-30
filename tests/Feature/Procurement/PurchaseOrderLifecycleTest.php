@@ -81,7 +81,6 @@ class PurchaseOrderLifecycleTest extends TestCase
             'order_date' => '2026-11-19',
             'currency_id' => $this->aed->id,
             'exchange_rate_to_sar' => 1.02,
-            'war_surcharge_amount' => 100,
             'payment_type' => 'CREDIT',
             'items' => [
                 [
@@ -126,7 +125,7 @@ class PurchaseOrderLifecycleTest extends TestCase
         $response->assertCreated()
             ->assertJsonPath('data.status', 'DRAFT')
             ->assertJsonPath('data.pi_amount', '74800.00')
-            ->assertJsonPath('data.total_sar_amount', '76398.00');
+            ->assertJsonPath('data.total_sar_amount', '76296.00');
 
         $this->assertStringStartsWith('PO-JED-2026-', $response->json('data.po_number'));
         $this->assertDatabaseCount('purchase_order_items', 1);

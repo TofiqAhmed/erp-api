@@ -45,6 +45,38 @@ class PurchaseOrderPolicy
     }
 
     /**
+     * Determine whether the user can upload or remove documents, regardless of status.
+     */
+    public function manageDocuments(User $user, PurchaseOrder $purchaseOrder): bool
+    {
+        return ($user->can('purchase-orders.create') || $user->can('purchase-orders.manage'))
+            && $this->withinScope($user, $purchaseOrder);
+    }
+
+    /**
+     * Determine whether the user can set the Tally import invoice reference,
+     * regardless of status — it's recorded whenever the order is imported
+     * into Tally, which can happen at any stage.
+     */
+    public function updateTallyInvoiceNumber(User $user, PurchaseOrder $purchaseOrder): bool
+    {
+        return ($user->can('purchase-orders.create') || $user->can('purchase-orders.manage'))
+            && $this->withinScope($user, $purchaseOrder);
+    }
+
+    /**
+     * Determine whether the user can revise freight and additional costs.
+     * Only once approved: before that the order itself is still editable or
+     * under review, afterwards the real charges often arrive months later.
+     */
+    public function reviseCharges(User $user, PurchaseOrder $purchaseOrder): bool
+    {
+        return in_array($purchaseOrder->status, ['APPROVED', 'SHIPPED', 'PARTIALLY_SHIPPED', 'COMPLETED'], true)
+            && ($user->can('purchase-orders.create') || $user->can('purchase-orders.manage'))
+            && $this->withinScope($user, $purchaseOrder);
+    }
+
+    /**
      * Determine whether the user can delete the model.
      */
     public function delete(User $user, PurchaseOrder $purchaseOrder): bool

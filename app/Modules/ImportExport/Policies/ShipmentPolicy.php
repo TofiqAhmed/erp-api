@@ -39,7 +39,9 @@ class ShipmentPolicy
      */
     public function update(User $user, Shipment $shipment): bool
     {
-        return $user->can('shipments.manage') && $this->withinScope($user, $shipment);
+        return $shipment->status === 'PENDING'
+            && $user->can('shipments.manage')
+            && $this->withinScope($user, $shipment);
     }
 
     /**
