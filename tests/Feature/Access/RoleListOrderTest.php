@@ -38,12 +38,40 @@ class RoleListOrderTest extends TestCase
             'Branch Manager',
             'Procurement/Import Officer',
             'Warehouse/Logistics Officer',
+            'Data Entry Operator',
             'Warehouse Staff',
             'Sales Executive',
             'Sales Invoicing & Cash Officer',
             'Driver',
+            'Human Resource',
             'Finance Viewer',
         ], $names);
+    }
+
+    public function test_role_options_are_open_to_user_managers_without_role_permissions(): void
+    {
+        $this->seed(RolesAndPermissionsSeeder::class);
+
+        // Like a CEO: can manage users, cannot manage roles.
+        $user = User::factory()->create();
+        $user->givePermissionTo(Permission::findOrCreate('organization.manage-users', 'web'));
+        Sanctum::actingAs($user);
+
+        $response = $this->getJson('/api/v1/roles/options')->assertOk();
+
+        $this->assertSame('Super Admin', $response->json('data.0'));
+        $this->assertContains('Data Entry Operator', $response->json('data'));
+        // Names only, never what a role may do.
+        $this->assertIsString($response->json('data.0'));
+        $this->getJson('/api/v1/roles')->assertForbidden();
+    }
+
+    public function test_role_options_are_forbidden_to_everyone_else(): void
+    {
+        $this->seed(RolesAndPermissionsSeeder::class);
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->getJson('/api/v1/roles/options')->assertForbidden();
     }
 
     public function test_an_unlisted_role_sorts_after_every_known_role(): void

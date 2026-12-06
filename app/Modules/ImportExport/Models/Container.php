@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Container extends Model
 {
@@ -26,6 +27,14 @@ class Container extends Model
     public function shipment(): BelongsTo
     {
         return $this->belongsTo(Shipment::class);
+    }
+
+    /**
+     * @return HasMany<ContainerItem, $this>
+     */
+    public function items(): HasMany
+    {
+        return $this->hasMany(ContainerItem::class);
     }
 
     /**

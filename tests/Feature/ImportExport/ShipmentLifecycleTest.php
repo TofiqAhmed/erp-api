@@ -64,10 +64,10 @@ class ShipmentLifecycleTest extends TestCase
             'branch_id' => $branchId ?? $this->jeddah->id,
             'fasah_number' => 'F-20260905-515',
             'containers' => [
-                ['container_number' => 'CONT-001', 'qty_declared' => 1250],
-                ['container_number' => 'CONT-002', 'qty_declared' => 1250],
-                ['container_number' => 'CONT-003', 'qty_declared' => 1250],
-                ['container_number' => 'CONT-004', 'qty_declared' => 1250],
+                ['container_number' => 'CONT-001', 'items' => [['product_id' => $this->product->id, 'qty' => 1250]]],
+                ['container_number' => 'CONT-002', 'items' => [['product_id' => $this->product->id, 'qty' => 1250]]],
+                ['container_number' => 'CONT-003', 'items' => [['product_id' => $this->product->id, 'qty' => 1250]]],
+                ['container_number' => 'CONT-004', 'items' => [['product_id' => $this->product->id, 'qty' => 1250]]],
             ],
             'items' => [
                 ['product_id' => $this->product->id, 'qty' => 5000, 'packing_description' => '20KG'],
@@ -86,6 +86,73 @@ class ShipmentLifecycleTest extends TestCase
             ->assertJsonCount(4, 'data.containers');
 
         $this->assertDatabaseCount('containers', 4);
+    }
+
+    public function test_a_container_can_hold_several_products_and_declares_their_total(): void
+    {
+        Sanctum::actingAs($this->logisticsOfficer);
+
+        $other = Product::create(['category_id' => $this->product->category_id, 'sku' => 'RICE-2', 'name' => 'Other Rice', 'default_uom_id' => $this->product->default_uom_id]);
+
+        $payload = $this->shipmentPayload();
+        $payload['items'] = [
+            ['product_id' => $this->product->id, 'qty' => 1000],
+            ['product_id' => $other->id, 'qty' => 400],
+        ];
+        $payload['containers'] = [
+            ['container_number' => 'CONT-001', 'items' => [
+                ['product_id' => $this->product->id, 'qty' => 600],
+                ['product_id' => $other->id, 'qty' => 400],
+            ]],
+            ['container_number' => 'CONT-002', 'items' => [['product_id' => $this->product->id, 'qty' => 400]]],
+        ];
+
+        $this->postJson('/api/v1/shipments', $payload)
+            ->assertCreated()
+            ->assertJsonPath('data.containers.0.qty_declared', '1000.000')
+            ->assertJsonPath('data.containers.0.items.1.product_name', 'Other Rice')
+            ->assertJsonPath('data.containers.1.qty_declared', '400.000');
+
+        $this->assertDatabaseCount('container_items', 3);
+    }
+
+    public function test_offload_records_what_was_received_of_each_product(): void
+    {
+        Sanctum::actingAs($this->logisticsOfficer);
+
+        $other = Product::create(['category_id' => $this->product->category_id, 'sku' => 'RICE-2', 'name' => 'Other Rice', 'default_uom_id' => $this->product->default_uom_id]);
+        $payload = $this->shipmentPayload();
+        $payload['items'] = [['product_id' => $this->product->id, 'qty' => 600], ['product_id' => $other->id, 'qty' => 400]];
+        $payload['containers'] = [['container_number' => 'CONT-001', 'items' => $payload['items']]];
+
+        $shipment = $this->postJson('/api/v1/shipments', $payload)->json('data');
+        $container = $shipment['containers'][0];
+        $url = "/api/v1/shipments/{$shipment['id']}/containers/{$container['id']}/offload";
+
+        $this->postJson($url, ['qty_offloaded' => 900])->assertUnprocessable()->assertJsonValidationErrors('items');
+        $this->postJson($url, ['items' => [['id' => $container['items'][0]['id'], 'qty_offloaded' => 600]]])
+            ->assertUnprocessable()->assertJsonValidationErrors('items');
+
+        $this->postJson($url, ['items' => [
+            ['id' => $container['items'][0]['id'], 'qty_offloaded' => 590],
+            ['id' => $container['items'][1]['id'], 'qty_offloaded' => 400],
+        ]])
+            ->assertOk()
+            ->assertJsonPath('data.containers.0.qty_offloaded', '990.000')
+            ->assertJsonPath('data.containers.0.items.0.qty_offloaded', '590.000')
+            ->assertJsonPath('data.containers.0.status', 'PARTIAL');
+    }
+
+    public function test_container_quantities_must_add_up_to_the_item_qty(): void
+    {
+        Sanctum::actingAs($this->logisticsOfficer);
+
+        $payload = $this->shipmentPayload();
+        array_pop($payload['containers']);
+
+        $this->postJson('/api/v1/shipments', $payload)
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('containers');
     }
 
     public function test_offloading_some_containers_marks_shipment_partially_unloaded(): void

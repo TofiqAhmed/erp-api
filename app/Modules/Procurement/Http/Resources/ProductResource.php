@@ -2,6 +2,7 @@
 
 namespace App\Modules\Procurement\Http\Resources;
 
+use App\Modules\Procurement\Models\Product;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -18,6 +19,7 @@ class ProductResource extends JsonResource
             'id' => $this->id,
             'sku' => $this->sku,
             'part_no' => $this->part_no,
+            'origin' => Product::originOf($this->part_no),
             'name' => $this->name,
             'description' => $this->description,
             'unit' => $this->unit,

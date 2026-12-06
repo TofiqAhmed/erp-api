@@ -21,6 +21,8 @@ class RolesAndPermissionsSeeder extends Seeder
         'shipments' => ['view', 'manage'],
         'inventory' => ['view', 'receive'],
         'reports' => ['view'],
+        'quotes' => ['view', 'manage'],
+        'hr' => ['view', 'manage', 'approve-payroll'],
     ];
 
     /**
@@ -36,27 +38,37 @@ class RolesAndPermissionsSeeder extends Seeder
             'suppliers.view', 'suppliers.manage', 'products.view', 'products.manage',
             'purchase-orders.view', 'purchase-orders.create', 'purchase-orders.manage', 'purchase-orders.approve',
             'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive', 'reports.view',
+            'quotes.view', 'quotes.manage', 'hr.view', 'hr.manage', 'hr.approve-payroll',
         ],
         'Regional Director' => [
             'organization.manage-users', 'suppliers.view', 'products.view',
             'purchase-orders.view', 'purchase-orders.approve', 'shipments.view',
-            'inventory.view', 'reports.view',
+            'inventory.view', 'reports.view', 'quotes.view',
         ],
         'Country Manager' => [
             'organization.manage-users', 'suppliers.view', 'products.view',
             'purchase-orders.view', 'purchase-orders.approve', 'shipments.view',
-            'inventory.view', 'reports.view',
+            'inventory.view', 'reports.view', 'quotes.view',
         ],
         'Branch Manager' => [
             'suppliers.view', 'products.view', 'purchase-orders.view',
             'purchase-orders.approve', 'shipments.view', 'inventory.view', 'reports.view',
+            'quotes.view', 'quotes.manage',
         ],
         'Procurement/Import Officer' => [
             'suppliers.manage', 'products.manage', 'purchase-orders.view',
-            'purchase-orders.create', 'shipments.view',
+            'purchase-orders.create', 'shipments.view', 'quotes.view', 'quotes.manage',
         ],
         'Warehouse/Logistics Officer' => [
             'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive',
+        ],
+        // Keys in orders, shipments and their documents/payments, and uploads the
+        // daily Tally sales (inventory.receive). Cannot approve orders, change
+        // master data (suppliers/products), see reports or manage users and roles.
+        'Data Entry Operator' => [
+            'suppliers.view', 'products.view', 'purchase-orders.view', 'purchase-orders.create',
+            'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive',
+            'quotes.view', 'quotes.manage',
         ],
 
         // Front-line operational roles, one per real department. Several of
@@ -77,6 +89,10 @@ class RolesAndPermissionsSeeder extends Seeder
         ],
         'Driver' => [
             'shipments.view',
+        ],
+
+        'Human Resource' => [
+            'hr.view', 'hr.manage',
         ],
 
         'Finance Viewer' => [

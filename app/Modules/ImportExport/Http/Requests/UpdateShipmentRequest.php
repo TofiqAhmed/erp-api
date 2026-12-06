@@ -2,11 +2,15 @@
 
 namespace App\Modules\ImportExport\Http\Requests;
 
+use App\Modules\ImportExport\Http\Requests\Concerns\ValidatesContainerContents;
 use Illuminate\Contracts\Validation\ValidationRule;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateShipmentRequest extends FormRequest
 {
+    use ValidatesContainerContents;
+
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -31,15 +35,23 @@ class UpdateShipmentRequest extends FormRequest
             'eta_date' => ['nullable', 'date'],
             'payment_due_date' => ['nullable', 'date'],
 
-            'containers' => ['sometimes', 'array', 'min:1'],
+            'containers' => ['required_with:items', 'array', 'min:1'],
             'containers.*.container_number' => ['required', 'string', 'max:60'],
-            'containers.*.qty_declared' => ['required', 'numeric', 'min:0.001'],
+            'containers.*.items' => ['required', 'array', 'min:1'],
+            'containers.*.items.*.product_id' => ['required', 'integer', 'exists:products,id'],
+            'containers.*.items.*.purchase_order_item_id' => ['nullable', 'integer', 'exists:purchase_order_items,id'],
+            'containers.*.items.*.qty' => ['required', 'numeric', 'min:0.001'],
 
-            'items' => ['sometimes', 'array', 'min:1'],
+            'items' => ['required_with:containers', 'array', 'min:1'],
             'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
             'items.*.purchase_order_item_id' => ['nullable', 'integer', 'exists:purchase_order_items,id'],
             'items.*.item_description' => ['nullable', 'string', 'max:255'],
             'items.*.qty' => ['required', 'numeric', 'min:0.001'],
         ];
+    }
+
+    public function withValidator(Validator $validator): void
+    {
+        $validator->after(fn (Validator $validator) => $this->validateContainerContents($validator));
     }
 }

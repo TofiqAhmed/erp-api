@@ -17,11 +17,11 @@ class ShipmentResource extends JsonResource
         return [
             'id' => $this->id,
             'bl_number' => $this->bl_number,
-            'bl_date' => $this->bl_date,
+            'bl_date' => $this->bl_date?->toDateString(),
             'fasah_number' => $this->fasah_number,
             'status' => $this->status,
-            'eta_date' => $this->eta_date,
-            'payment_due_date' => $this->payment_due_date,
+            'eta_date' => $this->eta_date?->toDateString(),
+            'payment_due_date' => $this->payment_due_date?->toDateString(),
             'supplier' => $this->whenLoaded('supplier', fn () => $this->supplier->only(['id', 'code', 'name'])),
             'branch' => $this->whenLoaded('branch', fn () => $this->branch->only(['id', 'name', 'code'])),
             'created_by' => $this->whenLoaded('createdBy', fn () => $this->createdBy->only(['id', 'name'])),
@@ -40,6 +40,16 @@ class ShipmentResource extends JsonResource
                 'status' => $container->status,
                 'unloaded_at' => $container->unloaded_at,
                 'remarks' => $container->remarks,
+                'items' => $container->relationLoaded('items')
+                    ? $container->items->map(fn ($item) => [
+                        'id' => $item->id,
+                        'product_id' => $item->product_id,
+                        'product_name' => $item->product?->name,
+                        'purchase_order_item_id' => $item->purchase_order_item_id,
+                        'qty' => $item->qty,
+                        'qty_offloaded' => $item->qty_offloaded,
+                    ])
+                    : [],
             ])),
             'items' => $this->whenLoaded('items', fn () => $this->items->map(fn ($item) => [
                 'id' => $item->id,

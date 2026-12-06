@@ -5,14 +5,14 @@ namespace App\Modules\Procurement\Http\Requests;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 
-class UpdateTallyInvoiceNumberRequest extends FormRequest
+class UpdateTallyImportNumberRequest extends FormRequest
 {
     /**
      * Determine if the user is authorized to make this request.
      */
     public function authorize(): bool
     {
-        return $this->user()->can('updateTallyInvoiceNumber', $this->route('purchase_order'));
+        return $this->user()->can('updateTallyImportNumber', $this->route('purchase_order'));
     }
 
     /**
@@ -23,7 +23,7 @@ class UpdateTallyInvoiceNumberRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'tally_invoice_number' => ['required', 'string', 'max:60'],
+            'tally_import_number' => ['required', 'string', 'max:60'],
         ];
     }
 }

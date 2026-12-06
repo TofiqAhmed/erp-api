@@ -30,7 +30,7 @@ class PurchaseOrder extends Model
     }
 
     protected $fillable = [
-        'po_number', 'order_ref', 'tally_invoice_number', 'company_id', 'branch_id', 'supplier_id', 'order_date', 'currency_id',
+        'po_number', 'order_ref', 'tally_import_number', 'company_id', 'branch_id', 'supplier_id', 'order_date', 'currency_id',
         'exchange_rate_to_sar', 'pi_amount', 'total_sar_amount',
         'payment_type', 'payment_days', 'incoterm', 'shipping_days', 'container_count', 'status', 'created_by', 'approved_by', 'approved_at', 'notes',
     ];
@@ -119,6 +119,29 @@ class PurchaseOrder extends Model
     }
 
     /**
+     * @return HasMany<PurchaseOrderPayment, $this>
+     */
+    public function payments(): HasMany
+    {
+        return $this->hasMany(PurchaseOrderPayment::class);
+    }
+
+    /**
+     * UNPAID until the first payment, PARTIAL while a balance remains, PAID
+     * once the total paid covers the order amount. Uses the loaded payments.
+     */
+    public function paymentStatus(): string
+    {
+        $paid = (float) $this->payments->sum('amount');
+
+        return match (true) {
+            $paid <= 0 => 'UNPAID',
+            $paid < (float) $this->pi_amount => 'PARTIAL',
+            default => 'PAID',
+        };
+    }
+
+    /**
      * @return MorphMany<ApprovalRequest, $this>
      */
     public function approvalRequests(): MorphMany
@@ -129,6 +152,41 @@ class PurchaseOrder extends Model
     public function latestApprovalRequest(): ?ApprovalRequest
     {
         return $this->approvalRequests()->latest('requested_at')->first();
+    }
+
+    /**
+     * Quantity declared in containers for this order, and how much of it was
+     * received. Containers booked before their contents were recorded count in
+     * full. `complete` is false while any of it is still waiting to be offloaded.
+     *
+     * @return array{declared: float, received: float, complete: bool}|null null before any container is booked
+     */
+    public function containerQuantities(): ?array
+    {
+        $this->loadMissing('shipmentItems.shipment.containers.items');
+
+        $orderItemIds = $this->shipmentItems->pluck('purchase_order_item_id');
+
+        $lines = $this->shipmentItems
+            ->pluck('shipment')
+            ->filter()
+            ->unique('id')
+            ->flatMap(fn ($shipment) => $shipment->containers)
+            ->flatMap(fn ($container) => $container->items->isEmpty()
+                ? [['declared' => $container->qty_declared, 'received' => $container->qty_offloaded, 'offloaded' => $container->unloaded_at !== null]]
+                : $container->items
+                    ->whereIn('purchase_order_item_id', $orderItemIds)
+                    ->map(fn ($item) => ['declared' => $item->qty, 'received' => $item->qty_offloaded, 'offloaded' => $item->qty_offloaded !== null]));
+
+        if ($lines->isEmpty()) {
+            return null;
+        }
+
+        return [
+            'declared' => round((float) $lines->sum('declared'), 3),
+            'received' => round((float) $lines->sum('received'), 3),
+            'complete' => $lines->every('offloaded', true),
+        ];
     }
 
     /**

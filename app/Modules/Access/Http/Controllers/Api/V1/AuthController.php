@@ -41,14 +41,27 @@ class AuthController extends Controller
             ]);
         }
 
+        if ($request->user('web')?->is_active === false) {
+            Auth::guard('web')->logout();
+
+            throw ValidationException::withMessages([
+                'email' => __('Your account has been deactivated.'),
+            ]);
+        }
+
         RateLimiter::clear($throttleKey);
         $request->session()->regenerate();
+        activity()->causedBy($request->user('web'))->log('logged in');
 
         return $this->me($request, $scopeResolver);
     }
 
     public function logout(Request $request): JsonResponse
     {
+        if ($user = $request->user('web')) {
+            activity()->causedBy($user)->log('logged out');
+        }
+
         Auth::guard('web')->logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();

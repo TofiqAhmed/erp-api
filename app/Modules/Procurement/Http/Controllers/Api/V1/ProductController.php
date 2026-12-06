@@ -78,6 +78,14 @@ class ProductController extends Controller
                 AllowedFilter::callback('category_id', fn ($query, $value) => $query->whereIn('category_id', ProductCategory::subtreeIds((array) $value))),
                 AllowedFilter::exact('in_category', 'category_id'),
                 AllowedFilter::exact('is_active'),
+                AllowedFilter::callback('origin', function ($query, $value): void {
+                    $origins = array_intersect((array) $value, [Product::ORIGIN_IMPORT, Product::ORIGIN_LOCAL]);
+
+                    // Both (or neither) selected means no narrowing.
+                    if (count($origins) === 1) {
+                        $query->origin(reset($origins));
+                    }
+                }),
                 AllowedFilter::callback('search', function ($query, $value): void {
                     foreach (preg_split('/\s+/', implode(',', (array) $value), -1, PREG_SPLIT_NO_EMPTY) as $word) {
                         $like = '%'.addcslashes($word, '%_\\').'%';

@@ -18,7 +18,7 @@ class PurchaseOrderResource extends JsonResource
             'id' => $this->id,
             'po_number' => $this->po_number,
             'order_ref' => $this->order_ref,
-            'tally_invoice_number' => $this->tally_invoice_number,
+            'tally_import_number' => $this->tally_import_number,
             'order_date' => $this->order_date,
             'payment_type' => $this->payment_type,
             'payment_days' => $this->payment_days,
@@ -75,6 +75,11 @@ class PurchaseOrderResource extends JsonResource
                     'created_at' => $revision->created_at,
                 ])),
             'documents' => $this->whenLoaded('documents', fn () => PurchaseOrderDocumentResource::collection($this->documents)),
+            'payments' => $this->whenLoaded('payments', fn () => PurchaseOrderPaymentResource::collection($this->payments)),
+            'paid_amount' => $this->whenLoaded('payments', fn () => number_format($this->payments->sum('amount'), 2, '.', '')),
+            'balance_amount' => $this->whenLoaded('payments', fn () => number_format(max(0, (float) $this->pi_amount - (float) $this->payments->sum('amount')), 2, '.', '')),
+            'payment_status' => $this->whenLoaded('payments', fn () => $this->paymentStatus()),
+            'container_quantities' => $this->when($this->relationLoaded('shipmentItems'), fn () => $this->containerQuantities()),
             'shipments' => $this->when($this->relationLoaded('shipmentItems'), fn () => $this->shipmentItems
                 ->pluck('shipment')
                 ->filter()

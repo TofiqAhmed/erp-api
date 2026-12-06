@@ -18,7 +18,7 @@ use Spatie\QueryBuilder\QueryBuilder;
 
 class ShipmentController extends Controller
 {
-    private const RELATIONS = ['supplier', 'branch', 'createdBy', 'containers', 'items.product.category', 'items.purchaseOrderItem.purchaseOrder', 'items.purchaseOrderItem.uom', 'items.purchaseOrderItem.packings'];
+    private const RELATIONS = ['supplier', 'branch', 'createdBy', 'containers.items.product', 'items.product.category', 'items.purchaseOrderItem.purchaseOrder', 'items.purchaseOrderItem.uom', 'items.purchaseOrderItem.packings'];
 
     public function index(Request $request): JsonResponse
     {
@@ -65,9 +65,7 @@ class ShipmentController extends Controller
                 'created_by' => $request->user()->id,
             ]);
 
-            foreach ($data['containers'] as $container) {
-                $shipment->containers()->create($container);
-            }
+            $this->createContainers($shipment, $data['containers']);
 
             foreach ($data['items'] as $item) {
                 $shipment->items()->create($item);
@@ -99,9 +97,7 @@ class ShipmentController extends Controller
             if (isset($data['containers'])) {
                 $shipment->containers()->delete();
 
-                foreach ($data['containers'] as $container) {
-                    $shipment->containers()->create($container);
-                }
+                $this->createContainers($shipment, $data['containers']);
             }
 
             if (isset($data['items'])) {
@@ -137,10 +133,10 @@ class ShipmentController extends Controller
         abort_unless($container->shipment_id === $shipment->id, 404);
 
         DB::transaction(function () use ($request, $shipment, $container) {
+            $received = $this->offloadItems($container, $request);
+
             $container->update([
-                'qty_offloaded' => $request->has('qty_offloaded')
-                    ? $request->float('qty_offloaded')
-                    : $container->qty_declared,
+                'qty_offloaded' => $received,
                 'unloaded_at' => $request->has('unloaded_at')
                     ? $request->date('unloaded_at')
                     : now(),
@@ -152,5 +148,46 @@ class ShipmentController extends Controller
         });
 
         return (new ShipmentResource($shipment->load(self::RELATIONS)))->response();
+    }
+
+    /**
+     * A container's declared qty is the total of the products packed in it.
+     *
+     * @param  array<int, array{container_number: string, items: array<int, array{product_id: int, purchase_order_item_id?: int|null, qty: float|int|string}>}>  $containers
+     */
+    private function createContainers(Shipment $shipment, array $containers): void
+    {
+        foreach ($containers as $data) {
+            $container = $shipment->containers()->create([
+                'container_number' => $data['container_number'],
+                'qty_declared' => collect($data['items'])->sum(fn ($item) => (float) $item['qty']),
+            ]);
+
+            $container->items()->createMany($data['items']);
+        }
+    }
+
+    /**
+     * Record what was received of each product and return the container total.
+     * With no quantities given, everything declared was received.
+     */
+    private function offloadItems(Container $container, OffloadContainerRequest $request): float
+    {
+        $given = collect($request->validated('items'))->pluck('qty_offloaded', 'id');
+        $items = $container->items()->get();
+
+        foreach ($items as $item) {
+            $item->update([
+                'qty_offloaded' => $given->get($item->id)
+                    ?? ($request->has('qty_offloaded') ? $request->float('qty_offloaded') : $item->qty),
+            ]);
+        }
+
+        // Containers booked before their contents were recorded have no items.
+        if ($items->isEmpty()) {
+            return $request->has('qty_offloaded') ? $request->float('qty_offloaded') : (float) $container->qty_declared;
+        }
+
+        return round((float) $items->sum('qty_offloaded'), 3);
     }
 }

@@ -20,9 +20,12 @@ class UserResource extends JsonResource
             'email' => $this->email,
             'employee_code' => $this->employee_code,
             'is_active' => $this->is_active,
+            'invited_at' => $this->invited_at,
             'company_id' => $this->company_id,
             'branch_id' => $this->branch_id,
             'roles' => $this->getRoleNames(),
+            // The user's data-access scope (global, or a branch/company/...).
+            'org_scope' => $this->whenLoaded('orgScopeAssignments', fn () => $this->orgScopeAssignments->first()?->only(['scope_type', 'scope_id'])),
             'departments' => $this->whenLoaded('departments', fn () => $this->departments->map(fn ($department) => [
                 'id' => $department->id,
                 'name' => $department->name,

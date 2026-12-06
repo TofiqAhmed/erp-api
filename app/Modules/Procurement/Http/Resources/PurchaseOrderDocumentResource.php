@@ -17,6 +17,7 @@ class PurchaseOrderDocumentResource extends JsonResource
     {
         return [
             'id' => $this->id,
+            'category' => $this->category,
             'original_name' => $this->original_name,
             'mime_type' => $this->mime_type,
             'size' => $this->size,

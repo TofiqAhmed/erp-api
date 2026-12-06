@@ -42,7 +42,21 @@ class BranchDashboardController extends Controller
             ],
             'low_stock' => $this->describe($branchId, $low),
             'daily_sales' => $this->dailySales($branchId),
+            'product_origins' => $this->productOrigins(),
         ]);
+    }
+
+    /**
+     * Active catalogue products split into import and local by part number.
+     *
+     * @return array{import: int, local: int}
+     */
+    private function productOrigins(): array
+    {
+        $total = Product::query()->where('is_active', true)->count();
+        $import = Product::query()->where('is_active', true)->origin(Product::ORIGIN_IMPORT)->count();
+
+        return ['import' => $import, 'local' => $total - $import];
     }
 
     /**

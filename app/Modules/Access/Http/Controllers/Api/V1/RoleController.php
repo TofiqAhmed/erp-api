@@ -29,10 +29,12 @@ class RoleController extends Controller
         'Branch Manager',
         'Procurement/Import Officer',
         'Warehouse/Logistics Officer',
+        'Data Entry Operator',
         'Warehouse Staff',
         'Sales Executive',
         'Sales Invoicing & Cash Officer',
         'Driver',
+        'Human Resource',
         'Finance Viewer',
     ];
 
@@ -61,6 +63,30 @@ class RoleController extends Controller
             ]);
 
         return response()->json(['data' => $roles]);
+    }
+
+    /**
+     * Just the role names, in display order, for the role picker on the Users
+     * page. Open to anyone who can manage users (not only those who can manage
+     * roles), since choosing a role for a user needs the list but not what each
+     * role is allowed to do.
+     */
+    public function options(Request $request): JsonResponse
+    {
+        abort_unless(
+            $request->user()->can('organization.manage-users') || $request->user()->can('organization.manage-roles'),
+            403
+        );
+
+        $names = Role::query()->pluck('name')
+            ->sortBy(function (string $name) {
+                $index = array_search($name, self::DISPLAY_ORDER, true);
+
+                return $index === false ? count(self::DISPLAY_ORDER) : $index;
+            })
+            ->values();
+
+        return response()->json(['data' => $names]);
     }
 
     public function permissions(Request $request): JsonResponse

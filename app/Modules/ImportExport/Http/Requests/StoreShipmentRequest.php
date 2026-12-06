@@ -3,6 +3,7 @@
 namespace App\Modules\ImportExport\Http\Requests;
 
 use App\Modules\Access\Services\ScopeResolver;
+use App\Modules\ImportExport\Http\Requests\Concerns\ValidatesContainerContents;
 use App\Modules\ImportExport\Models\Shipment;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Contracts\Validation\Validator;
@@ -10,6 +11,8 @@ use Illuminate\Foundation\Http\FormRequest;
 
 class StoreShipmentRequest extends FormRequest
 {
+    use ValidatesContainerContents;
+
     /**
      * Determine if the user is authorized to make this request.
      */
@@ -36,7 +39,10 @@ class StoreShipmentRequest extends FormRequest
 
             'containers' => ['required', 'array', 'min:1'],
             'containers.*.container_number' => ['required', 'string', 'max:60'],
-            'containers.*.qty_declared' => ['required', 'numeric', 'min:0.001'],
+            'containers.*.items' => ['required', 'array', 'min:1'],
+            'containers.*.items.*.product_id' => ['required', 'integer', 'exists:products,id'],
+            'containers.*.items.*.purchase_order_item_id' => ['nullable', 'integer', 'exists:purchase_order_items,id'],
+            'containers.*.items.*.qty' => ['required', 'numeric', 'min:0.001'],
 
             'items' => ['required', 'array', 'min:1'],
             'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
@@ -49,6 +55,8 @@ class StoreShipmentRequest extends FormRequest
     public function withValidator(Validator $validator): void
     {
         $validator->after(function (Validator $validator) {
+            $this->validateContainerContents($validator);
+
             $branchId = $this->integer('branch_id');
 
             if (! $branchId) {

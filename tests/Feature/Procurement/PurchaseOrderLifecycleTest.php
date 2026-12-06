@@ -15,6 +15,8 @@ use App\Modules\Procurement\Models\ProductCategory;
 use App\Modules\Procurement\Models\Supplier;
 use App\Modules\Procurement\Models\UnitOfMeasure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
@@ -131,6 +133,53 @@ class PurchaseOrderLifecycleTest extends TestCase
         $this->assertDatabaseCount('purchase_order_items', 1);
     }
 
+    public function test_pi_amount_multiplies_the_price_rate_by_order_qty_not_item_count(): void
+    {
+        Sanctum::actingAs($this->officer);
+
+        $payload = $this->poPayload();
+        $payload['items'][0] = [...$payload['items'][0], 'qty' => 1000, 'order_qty' => 25, 'price_per_unit' => 100, 'price_basis' => 'PER_MT'];
+
+        $this->postJson('/api/v1/purchase-orders', $payload)
+            ->assertCreated()
+            ->assertJsonPath('data.pi_amount', '2500.00')
+            ->assertJsonPath('data.total_sar_amount', '2550.00')
+            ->assertJsonPath('data.items.0.line_amount', '2500.00');
+    }
+
+    public function test_documents_are_uploaded_into_a_category(): void
+    {
+        Storage::fake('public');
+        Sanctum::actingAs($this->officer);
+
+        $poId = $this->postJson('/api/v1/purchase-orders', $this->poPayload())->json('data.id');
+
+        foreach (['PROFORMA', 'BAYAN', 'SHIPMENT', 'LAB_REPORT', 'OTHER'] as $category) {
+            $this->postJson("/api/v1/purchase-orders/{$poId}/documents", [
+                'category' => $category,
+                'file' => UploadedFile::fake()->create("{$category}.pdf", 10, 'application/pdf'),
+            ])->assertCreated()->assertJsonPath('data.category', $category);
+        }
+
+        $this->assertDatabaseCount('purchase_order_documents', 5);
+        $this->assertDatabaseHas('purchase_order_documents', ['purchase_order_id' => $poId, 'category' => 'LAB_REPORT']);
+    }
+
+    public function test_document_upload_requires_a_valid_category(): void
+    {
+        Storage::fake('public');
+        Sanctum::actingAs($this->officer);
+
+        $poId = $this->postJson('/api/v1/purchase-orders', $this->poPayload())->json('data.id');
+        $file = UploadedFile::fake()->create('a.pdf', 10, 'application/pdf');
+
+        $this->postJson("/api/v1/purchase-orders/{$poId}/documents", ['file' => $file])
+            ->assertUnprocessable()->assertJsonValidationErrors('category');
+
+        $this->postJson("/api/v1/purchase-orders/{$poId}/documents", ['category' => 'BOGUS', 'file' => $file])
+            ->assertUnprocessable()->assertJsonValidationErrors('category');
+    }
+
     public function test_document_numbers_increment_sequentially_per_branch(): void
     {
         Sanctum::actingAs($this->officer);
@@ -156,6 +205,89 @@ class PurchaseOrderLifecycleTest extends TestCase
         $approveResponse->assertOk()
             ->assertJsonPath('data.status', 'APPROVED')
             ->assertJsonPath('data.approved_by.id', $this->manager->id);
+    }
+
+    private function approvedPurchaseOrderId(): int
+    {
+        Sanctum::actingAs($this->officer);
+        $poId = $this->postJson('/api/v1/purchase-orders', $this->poPayload())->json('data.id');
+        $this->postJson("/api/v1/purchase-orders/{$poId}/submit");
+
+        Sanctum::actingAs($this->manager);
+        $this->postJson("/api/v1/purchase-orders/{$poId}/approve");
+
+        Sanctum::actingAs($this->officer);
+
+        return $poId;
+    }
+
+    public function test_payments_build_a_history_and_track_paid_balance_and_status(): void
+    {
+        $poId = $this->approvedPurchaseOrderId();
+
+        // PI amount is 74,800.00: an advance, then an ETA-based partial, then the rest.
+        $this->postJson("/api/v1/purchase-orders/{$poId}/payments", [
+            'amount' => 20000, 'payment_date' => '2026-11-20', 'reason_type' => 'ADVANCE', 'reason' => 'Advance payment',
+        ])->assertCreated()->assertJsonPath('data.reason', 'Advance payment');
+
+        $this->getJson("/api/v1/purchase-orders/{$poId}")
+            ->assertJsonPath('data.payment_status', 'PARTIAL')
+            ->assertJsonPath('data.paid_amount', '20000.00')
+            ->assertJsonPath('data.balance_amount', '54800.00');
+
+        $this->postJson("/api/v1/purchase-orders/{$poId}/payments", [
+            'amount' => 54800, 'payment_date' => '2026-12-01', 'reason_type' => 'OTHER', 'reason' => 'Cleared after ETA',
+        ])->assertCreated();
+
+        $this->getJson("/api/v1/purchase-orders/{$poId}")
+            ->assertJsonPath('data.payment_status', 'PAID')
+            ->assertJsonPath('data.balance_amount', '0.00')
+            ->assertJsonCount(2, 'data.payments');
+    }
+
+    public function test_a_payment_cannot_exceed_the_outstanding_balance(): void
+    {
+        $poId = $this->approvedPurchaseOrderId();
+
+        $this->postJson("/api/v1/purchase-orders/{$poId}/payments", [
+            'amount' => 80000, 'payment_date' => '2026-11-20', 'reason_type' => 'PARTIAL', 'reason' => 'Too much',
+        ])->assertUnprocessable()->assertJsonValidationErrors('amount');
+    }
+
+    public function test_payments_are_only_allowed_once_the_order_is_approved(): void
+    {
+        Sanctum::actingAs($this->officer);
+        $poId = $this->postJson('/api/v1/purchase-orders', $this->poPayload())->json('data.id');
+
+        $this->postJson("/api/v1/purchase-orders/{$poId}/payments", [
+            'amount' => 100, 'payment_date' => '2026-11-20', 'reason_type' => 'ADVANCE', 'reason' => 'Advance payment',
+        ])->assertForbidden();
+    }
+
+    public function test_a_payment_can_be_removed(): void
+    {
+        $poId = $this->approvedPurchaseOrderId();
+
+        $paymentId = $this->postJson("/api/v1/purchase-orders/{$poId}/payments", [
+            'amount' => 100, 'payment_date' => '2026-11-20', 'reason_type' => 'ADVANCE', 'reason' => 'Advance payment',
+        ])->json('data.id');
+
+        $this->deleteJson("/api/v1/purchase-orders/{$poId}/payments/{$paymentId}")->assertNoContent();
+        $this->assertDatabaseCount('purchase_order_payments', 0);
+    }
+
+    public function test_payments_are_locked_once_the_order_is_fully_paid(): void
+    {
+        $poId = $this->approvedPurchaseOrderId();
+
+        $paymentId = $this->postJson("/api/v1/purchase-orders/{$poId}/payments", [
+            'amount' => 74800, 'payment_date' => '2026-11-20', 'reason_type' => 'BALANCE', 'reason' => 'Final / balance payment',
+        ])->json('data.id');
+
+        $this->deleteJson("/api/v1/purchase-orders/{$poId}/payments/{$paymentId}")
+            ->assertUnprocessable();
+
+        $this->assertDatabaseCount('purchase_order_payments', 1);
     }
 
     public function test_full_submit_and_reject_lifecycle(): void

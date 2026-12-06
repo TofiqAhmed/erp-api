@@ -53,7 +53,8 @@ class BranchDashboardTest extends TestCase
             ->assertJsonPath('low_stock.0.name', 'Selling low')
             ->assertJsonPath('low_stock.0.days_left', 2)
             ->assertJsonPath('low_stock.1.name', 'Out')
-            ->assertJsonPath('daily_sales.0.value', 100);
+            ->assertJsonPath('daily_sales.0.value', 100)
+            ->assertJsonPath('product_origins', ['import' => 0, 'local' => 4]);
 
         $this->getJson('/api/v1/dashboard/branch?threshold=1')->assertJsonCount(1, 'low_stock');
     }

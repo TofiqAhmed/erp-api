@@ -8,6 +8,9 @@ use App\Modules\Procurement\Models\PurchaseOrder;
 
 class PurchaseOrderPolicy
 {
+    /** Roles that may still change an order after it has left draft. */
+    private const LATE_EDIT_ROLES = ['Super Admin', 'CEO', 'Branch Manager'];
+
     public function __construct(private readonly ScopeResolver $scopeResolver) {}
 
     /**
@@ -35,13 +38,19 @@ class PurchaseOrderPolicy
     }
 
     /**
-     * Determine whether the user can update the model.
+     * Determine whether the user can update the model. Drafts are edited by
+     * whoever prepares orders; from then until completion only by the late
+     * edit roles.
      */
     public function update(User $user, PurchaseOrder $purchaseOrder): bool
     {
-        return $purchaseOrder->status === 'DRAFT'
-            && ($user->can('purchase-orders.create') || $user->can('purchase-orders.manage'))
-            && $this->withinScope($user, $purchaseOrder);
+        if ($purchaseOrder->status === 'COMPLETED' || ! $this->withinScope($user, $purchaseOrder)) {
+            return false;
+        }
+
+        return $user->hasAnyRole(self::LATE_EDIT_ROLES)
+            || ($purchaseOrder->status === 'DRAFT'
+                && ($user->can('purchase-orders.create') || $user->can('purchase-orders.manage')));
     }
 
     /**
@@ -54,11 +63,23 @@ class PurchaseOrderPolicy
     }
 
     /**
-     * Determine whether the user can set the Tally import invoice reference,
+     * Determine whether the user can record or remove payments. Only once the
+     * order is approved — advances and later ETA-based instalments are all
+     * paid against an approved order.
+     */
+    public function managePayments(User $user, PurchaseOrder $purchaseOrder): bool
+    {
+        return in_array($purchaseOrder->status, ['APPROVED', 'SHIPPED', 'PARTIALLY_SHIPPED', 'COMPLETED'], true)
+            && ($user->can('purchase-orders.create') || $user->can('purchase-orders.manage'))
+            && $this->withinScope($user, $purchaseOrder);
+    }
+
+    /**
+     * Determine whether the user can set the Tally import number,
      * regardless of status — it's recorded whenever the order is imported
      * into Tally, which can happen at any stage.
      */
-    public function updateTallyInvoiceNumber(User $user, PurchaseOrder $purchaseOrder): bool
+    public function updateTallyImportNumber(User $user, PurchaseOrder $purchaseOrder): bool
     {
         return ($user->can('purchase-orders.create') || $user->can('purchase-orders.manage'))
             && $this->withinScope($user, $purchaseOrder);

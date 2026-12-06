@@ -4,6 +4,7 @@ namespace App\Modules\Access\Http\Requests;
 
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class UpdateUserRequest extends FormRequest
 {
@@ -31,7 +32,8 @@ class UpdateUserRequest extends FormRequest
             'employee_code' => ['nullable', 'string', 'max:255'],
             'company_id' => ['nullable', 'integer', 'exists:companies,id'],
             'branch_id' => ['nullable', 'integer', 'exists:branches,id'],
-            'is_active' => ['sometimes', 'boolean'],
+            // Nobody can lock themselves out.
+            'is_active' => ['sometimes', 'boolean', Rule::when($this->user()->is($user), ['accepted'])],
             'role' => ['sometimes', 'string', 'exists:roles,name'],
             'department_ids' => ['sometimes', 'array'],
             'department_ids.*' => ['integer', 'exists:departments,id'],

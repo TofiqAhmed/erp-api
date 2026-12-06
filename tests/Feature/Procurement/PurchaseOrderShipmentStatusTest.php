@@ -12,6 +12,7 @@ use App\Modules\Organization\Models\Currency;
 use App\Modules\Organization\Models\Region;
 use App\Modules\Procurement\Models\Product;
 use App\Modules\Procurement\Models\ProductCategory;
+use App\Modules\Procurement\Models\PurchaseOrder;
 use App\Modules\Procurement\Models\Supplier;
 use App\Modules\Procurement\Models\UnitOfMeasure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -122,7 +123,7 @@ class PurchaseOrderShipmentStatusTest extends TestCase
             'supplier_id' => $this->supplier->id,
             'branch_id' => $this->jeddah->id,
             'containers' => [
-                ['container_number' => 'CONT-001', 'qty_declared' => 1000],
+                ['container_number' => 'CONT-001', 'items' => [['product_id' => $this->product->id, 'purchase_order_item_id' => $poItemId, 'qty' => 1000]]],
             ],
             'items' => [
                 ['product_id' => $this->product->id, 'purchase_order_item_id' => $poItemId, 'qty' => 1000],
@@ -145,7 +146,7 @@ class PurchaseOrderShipmentStatusTest extends TestCase
             'supplier_id' => $this->supplier->id,
             'branch_id' => $this->jeddah->id,
             'containers' => [
-                ['container_number' => 'CONT-001', 'qty_declared' => 1000],
+                ['container_number' => 'CONT-001', 'items' => [['product_id' => $this->product->id, 'purchase_order_item_id' => $poItemId, 'qty' => 1000]]],
             ],
             'items' => [
                 ['product_id' => $this->product->id, 'purchase_order_item_id' => $poItemId, 'qty' => 1000],
@@ -159,6 +160,12 @@ class PurchaseOrderShipmentStatusTest extends TestCase
             ->assertJsonPath('data.status', 'PARTIALLY_UNLOADED');
 
         Sanctum::actingAs($this->manager);
+        $this->getJson('/api/v1/purchase-orders')
+            ->assertOk()
+            ->assertJsonPath('data.0.container_quantities.declared', 1000)
+            ->assertJsonPath('data.0.container_quantities.received', 400)
+            ->assertJsonPath('data.0.container_quantities.complete', true);
+
         $this->getJson("/api/v1/purchase-orders/{$poId}")
             ->assertOk()
             ->assertJsonPath('data.status', 'PARTIALLY_SHIPPED');
@@ -174,7 +181,7 @@ class PurchaseOrderShipmentStatusTest extends TestCase
             'supplier_id' => $this->supplier->id,
             'branch_id' => $this->jeddah->id,
             'containers' => [
-                ['container_number' => 'CONT-001', 'qty_declared' => 1000],
+                ['container_number' => 'CONT-001', 'items' => [['product_id' => $this->product->id, 'purchase_order_item_id' => $poItemId, 'qty' => 1000]]],
             ],
             'items' => [
                 ['product_id' => $this->product->id, 'purchase_order_item_id' => $poItemId, 'qty' => 1000],
@@ -190,5 +197,44 @@ class PurchaseOrderShipmentStatusTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.status', 'COMPLETED')
             ->assertJsonPath('data.shipments.0.bl_number', 'CULVMER2600643');
+    }
+
+    public function test_branch_manager_can_edit_a_shipped_order_without_breaking_shipment_links(): void
+    {
+        [$poId, $poItemId] = $this->approvedPurchaseOrderItemId();
+
+        Sanctum::actingAs($this->logisticsOfficer);
+        $this->postJson('/api/v1/shipments', [
+            'bl_number' => 'CULVMER2600643',
+            'supplier_id' => $this->supplier->id,
+            'branch_id' => $this->jeddah->id,
+            'containers' => [
+                ['container_number' => 'CONT-001', 'items' => [['product_id' => $this->product->id, 'purchase_order_item_id' => $poItemId, 'qty' => 600]]],
+            ],
+            'items' => [
+                ['product_id' => $this->product->id, 'purchase_order_item_id' => $poItemId, 'qty' => 600],
+            ],
+        ])->assertCreated();
+
+        $line = ['id' => $poItemId, 'product_id' => $this->product->id, 'qty' => 1200, 'uom_id' => $this->uom->id, 'price_per_unit' => 50, 'price_basis' => 'PER_BAG'];
+
+        Sanctum::actingAs($this->officer);
+        $this->putJson("/api/v1/purchase-orders/{$poId}", ['items' => [$line]])->assertForbidden();
+
+        Sanctum::actingAs($this->manager);
+        $this->putJson("/api/v1/purchase-orders/{$poId}", ['items' => [[...$line, 'qty' => 500]]])
+            ->assertJsonValidationErrors('items');
+        $this->putJson("/api/v1/purchase-orders/{$poId}", ['items' => [collect($line)->except('id')->all()]])
+            ->assertJsonValidationErrors('items');
+        $this->putJson("/api/v1/purchase-orders/{$poId}", ['items' => [$line]])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'SHIPPED')
+            ->assertJsonPath('data.items.0.id', $poItemId);
+
+        $this->assertDatabaseHas('shipment_items', ['purchase_order_item_id' => $poItemId]);
+        $this->assertDatabaseHas('container_items', ['purchase_order_item_id' => $poItemId]);
+
+        PurchaseOrder::query()->whereKey($poId)->update(['status' => 'COMPLETED']);
+        $this->putJson("/api/v1/purchase-orders/{$poId}", ['items' => [$line]])->assertForbidden();
     }
 }

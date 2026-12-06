@@ -29,6 +29,7 @@ class OperationalRolesTest extends TestCase
             'Sales Invoicing & Cash Officer' => ['Sales Invoicing & Cash Officer', ['purchase-orders.view', 'shipments.view', 'reports.view']],
             'Warehouse Staff' => ['Warehouse Staff', ['inventory.view', 'inventory.receive']],
             'Driver' => ['Driver', ['shipments.view']],
+            'Data Entry Operator' => ['Data Entry Operator', ['suppliers.view', 'products.view', 'purchase-orders.view', 'purchase-orders.create', 'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive', 'quotes.view', 'quotes.manage']],
         ];
     }
 
@@ -45,6 +46,15 @@ class OperationalRolesTest extends TestCase
             $role->permissions->pluck('name')->all(),
             "{$roleName} should have exactly: ".implode(', ', $expectedPermissions)
         );
+    }
+
+    public function test_data_entry_operator_can_key_in_orders_but_not_approve_or_change_master_data(): void
+    {
+        $permissions = Role::findByName('Data Entry Operator', 'web')->permissions->pluck('name')->all();
+
+        foreach (['purchase-orders.approve', 'purchase-orders.manage', 'suppliers.manage', 'products.manage', 'reports.view'] as $denied) {
+            $this->assertNotContains($denied, $permissions, "Data Entry Operator should not have {$denied}.");
+        }
     }
 
     public function test_none_of_the_operational_roles_can_manage_users_or_roles(): void

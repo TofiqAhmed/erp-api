@@ -8,7 +8,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PurchaseOrderDocument extends Model
 {
-    protected $fillable = ['purchase_order_id', 'original_name', 'path', 'mime_type', 'size', 'uploaded_by'];
+    public const CATEGORIES = ['PROFORMA', 'BAYAN', 'SHIPMENT', 'LAB_REPORT', 'OTHER'];
+
+    protected $fillable = ['purchase_order_id', 'category', 'original_name', 'path', 'mime_type', 'size', 'uploaded_by'];
 
     /**
      * @return BelongsTo<PurchaseOrder, $this>

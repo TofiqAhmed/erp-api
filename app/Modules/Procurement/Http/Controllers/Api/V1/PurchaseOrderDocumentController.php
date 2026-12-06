@@ -21,6 +21,7 @@ class PurchaseOrderDocumentController extends Controller
 
         $document = $purchaseOrder->documents()->create([
             ...$stored,
+            'category' => $request->validated('category'),
             'uploaded_by' => $request->user()->id,
         ]);
 

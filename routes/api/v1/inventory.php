@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Inventory\Http\Controllers\Api\V1\BranchClosedDayController;
 use App\Modules\Inventory\Http\Controllers\Api\V1\SaleImportController;
 use App\Modules\Inventory\Http\Controllers\Api\V1\StockBatchController;
 use App\Modules\Inventory\Http\Controllers\Api\V1\StockProductController;
@@ -21,5 +22,7 @@ Route::middleware('org-auth')->group(function (): void {
     Route::get('sales', [SaleImportController::class, 'index']);
     Route::get('sales/import/sample', [SaleImportController::class, 'sample']);
     Route::post('sales/import', [SaleImportController::class, 'import']);
+    Route::post('sales/closed-days', [BranchClosedDayController::class, 'store']);
+    Route::delete('sales/closed-days/{closedDay}', [BranchClosedDayController::class, 'destroy']);
     Route::get('sales/{saleImport}', [SaleImportController::class, 'show']);
 });

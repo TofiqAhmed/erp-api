@@ -70,7 +70,7 @@ class DatabaseSeeder extends Seeder
      * @param  array{scope_type: string, scope_id?: int}  $scope
      */
     private function makeUser(string $name, string $email, string $role, array $scope, ?int $companyId = null, ?int $branchId = null): User
-    {   
+    {
         $user = User::factory()->create([
             'name' => $name,
             'email' => $email,

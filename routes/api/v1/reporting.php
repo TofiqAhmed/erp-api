@@ -2,9 +2,21 @@
 
 use App\Modules\Reporting\Http\Controllers\Api\V1\BranchDashboardController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\DashboardController;
+use App\Modules\Reporting\Http\Controllers\Api\V1\DataEntryDashboardController;
+use App\Modules\Reporting\Http\Controllers\Api\V1\InventoryReportController;
+use App\Modules\Reporting\Http\Controllers\Api\V1\OrderReportController;
+use App\Modules\Reporting\Http\Controllers\Api\V1\PaymentReportController;
+use App\Modules\Reporting\Http\Controllers\Api\V1\SalesReportController;
+use App\Modules\Reporting\Http\Controllers\Api\V1\SupplierReportController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('org-auth')->group(function (): void {
     Route::get('dashboard/summary', [DashboardController::class, 'summary']);
     Route::get('dashboard/branch', BranchDashboardController::class);
+    Route::get('dashboard/data-entry', DataEntryDashboardController::class);
+    Route::get('reports/orders', OrderReportController::class);
+    Route::get('reports/inventory', InventoryReportController::class);
+    Route::get('reports/payments', PaymentReportController::class);
+    Route::get('reports/suppliers', SupplierReportController::class);
+    Route::get('reports/sales', SalesReportController::class);
 });

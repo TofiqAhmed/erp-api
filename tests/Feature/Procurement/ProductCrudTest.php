@@ -3,6 +3,7 @@
 namespace Tests\Feature\Procurement;
 
 use App\Models\User;
+use App\Modules\Procurement\Models\Product;
 use App\Modules\Procurement\Models\ProductCategory;
 use App\Modules\Procurement\Models\UnitOfMeasure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -80,5 +81,37 @@ class ProductCrudTest extends TestCase
         Sanctum::actingAs($user);
 
         $this->getJson('/api/v1/products')->assertOk();
+    }
+
+    public function test_products_are_split_into_import_and_local_by_part_number_prefix(): void
+    {
+        $role = Role::findOrCreate('Viewer', 'web');
+        $role->givePermissionTo(Permission::findOrCreate('products.view', 'web'));
+        $user = User::factory()->create();
+        $user->assignRole($role);
+        Sanctum::actingAs($user);
+
+        foreach (['IMP-100', 'imp-200', 'LOC-300', 'PLAIN-1', null] as $i => $partNo) {
+            Product::create([
+                'category_id' => $this->category->id,
+                'sku' => 'SKU-'.$i,
+                'part_no' => $partNo,
+                'name' => 'Product '.$i,
+                'default_uom_id' => $this->uom->id,
+            ]);
+        }
+
+        $this->getJson('/api/v1/products?filter[origin]=IMPORT')
+            ->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0.origin', 'IMPORT');
+
+        $this->getJson('/api/v1/products?filter[origin]=LOCAL')
+            ->assertOk()
+            ->assertJsonCount(3, 'data');
+
+        $this->getJson('/api/v1/products?filter[origin]=IMPORT,LOCAL')
+            ->assertOk()
+            ->assertJsonCount(5, 'data');
     }
 }

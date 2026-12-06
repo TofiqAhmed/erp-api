@@ -2,8 +2,10 @@
 
 namespace App\Modules\Procurement\Http\Requests;
 
+use App\Modules\Procurement\Models\PurchaseOrderDocument;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StorePurchaseOrderDocumentRequest extends FormRequest
 {
@@ -23,6 +25,7 @@ class StorePurchaseOrderDocumentRequest extends FormRequest
     public function rules(): array
     {
         return [
+            'category' => ['required', Rule::in(PurchaseOrderDocument::CATEGORIES)],
             'file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png,webp,doc,docx,xls,xlsx', 'max:10240'],
         ];
     }
