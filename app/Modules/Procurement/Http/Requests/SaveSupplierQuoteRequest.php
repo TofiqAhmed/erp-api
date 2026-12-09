@@ -46,7 +46,7 @@ class SaveSupplierQuoteRequest extends FormRequest
             'items.*.product_id' => ['required', 'integer', 'exists:products,id'],
             'items.*.price' => ['required', 'numeric', 'gt:0'],
             'items.*.price_basis' => ['required', Rule::in(SupplierQuoteItem::PRICE_BASES)],
-            'items.*.min_qty' => ['nullable', 'numeric', 'gt:0'],
+            'items.*.cost_sar' => ['nullable', 'numeric', 'gt:0'],
             'items.*.notes' => ['nullable', 'string', 'max:255'],
         ];
     }

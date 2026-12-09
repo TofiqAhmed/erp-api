@@ -388,8 +388,11 @@ class SupplierQuoteController extends Controller
             'price' => (float) $item->price,
             'price_basis' => $item->price_basis,
             'currency' => $quote->currency?->code,
-            'price_sar' => round((float) $item->price * (float) $quote->exchange_rate_to_sar, 4),
-            'min_qty' => $item->min_qty === null ? null : (float) $item->min_qty,
+            // The cost typed in SAR wins; otherwise the price converted at the quote's rate.
+            'price_sar' => $item->cost_sar !== null
+                ? round((float) $item->cost_sar, 4)
+                : round((float) $item->price * (float) $quote->exchange_rate_to_sar, 4),
+            'cost_sar' => $item->cost_sar === null ? null : (float) $item->cost_sar,
             'notes' => $item->notes ?: $quote->notes,
         ];
     }

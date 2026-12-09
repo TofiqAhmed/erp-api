@@ -1,0 +1,24 @@
+# Use this only when the subdomain document root is the project folder
+# itself (not /public). Sends every request into /public and keeps files in
+# the project root (.env, vendor, app, storage, ...) unreachable from the web.
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Pass the Authorization / XSRF headers through.
+    RewriteCond %{HTTP:Authorization} .
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+    RewriteCond %{HTTP:x-xsrf-token} .
+    RewriteRule .* - [E=HTTP_X_XSRF_TOKEN:%{HTTP:X-XSRF-Token}]
+
+    # Already inside public/? leave it.
+    RewriteRule ^public/ - [L]
+
+    # Real files in public/ (assets) are served directly.
+    RewriteCond %{DOCUMENT_ROOT}/public/$1 -f
+    RewriteRule ^(.*)$ public/$1 [L]
+
+    # Everything else goes to Laravel's front controller.
+    RewriteRule ^ public/index.php [L]
+</IfModule>
+
+Options -Indexes

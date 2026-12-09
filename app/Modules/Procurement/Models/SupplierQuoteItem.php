@@ -15,13 +15,13 @@ class SupplierQuoteItem extends Model
      */
     public const PRICE_BASES = ['PER_MT', 'PER_BAG', 'PER_CTN'];
 
-    protected $fillable = ['supplier_quote_id', 'product_id', 'price', 'price_basis', 'min_qty', 'notes'];
+    protected $fillable = ['supplier_quote_id', 'product_id', 'price', 'price_basis', 'cost_sar', 'notes'];
 
     protected function casts(): array
     {
         return [
             'price' => 'decimal:4',
-            'min_qty' => 'decimal:3',
+            'cost_sar' => 'decimal:4',
         ];
     }
 

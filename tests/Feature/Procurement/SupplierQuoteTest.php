@@ -95,7 +95,7 @@ class SupplierQuoteTest extends TestCase
         $response = $this->postJson('/api/v1/supplier-quotes', $this->payload($this->alpha, [
             'contact_person' => 'Mr Khan', 'valid_until' => today()->addDays(7)->toDateString(), 'reference' => 'WA group "Rice"',
         ], [
-            ['product_id' => $this->rice->id, 'price' => 800, 'price_basis' => 'PER_MT', 'min_qty' => 100],
+            ['product_id' => $this->rice->id, 'price' => 800, 'price_basis' => 'PER_MT', 'cost_sar' => 2800],
             ['product_id' => $this->sugar->id, 'price' => 520.5, 'price_basis' => 'PER_MT'],
         ]))->assertCreated();
 
@@ -108,6 +108,7 @@ class SupplierQuoteTest extends TestCase
             ->assertJsonCount(2, 'data.items');
 
         $this->assertDatabaseCount('supplier_quote_items', 2);
+        $this->assertDatabaseHas('supplier_quote_items', ['product_id' => $this->rice->id, 'cost_sar' => '2800.0000']);
         $this->assertDatabaseHas('supplier_quotes', ['supplier_id' => $this->alpha->id, 'created_by' => $this->officer->id]);
     }
 
@@ -156,6 +157,23 @@ class SupplierQuoteTest extends TestCase
         // With every quote, not just each supplier's latest, Alpha's old one shows too.
         $this->getJson("/api/v1/supplier-quotes/compare?product_id={$this->rice->id}&latest_only=0")
             ->assertJsonCount(3, 'groups.0.quotes');
+    }
+
+    public function test_a_cost_typed_in_sar_replaces_the_converted_price_in_the_comparison(): void
+    {
+        Sanctum::actingAs($this->officer);
+
+        // Alpha converts to SAR 2,925, but its typed SAR cost of 3,100 is what is compared.
+        $this->quote($this->alpha, [], [['product_id' => $this->rice->id, 'price' => 780, 'price_basis' => 'PER_MT', 'cost_sar' => 3100]]);
+        // Beta has no typed cost, so its price converts: 2,900 AED x 1.02 = SAR 2,958.
+        $this->quote($this->beta, ['currency_id' => $this->aed->id], [['product_id' => $this->rice->id, 'price' => 2900, 'price_basis' => 'PER_MT']]);
+
+        $this->getJson("/api/v1/supplier-quotes/compare?product_id={$this->rice->id}")
+            ->assertOk()
+            ->assertJsonPath('groups.0.quotes.0.supplier.name', 'Beta Trading')
+            ->assertJsonPath('groups.0.quotes.0.price_sar', 2958)
+            ->assertJsonPath('groups.0.quotes.1.supplier.name', 'Alpha Foods')
+            ->assertJsonPath('groups.0.quotes.1.price_sar', 3100);
     }
 
     public function test_an_expired_quote_can_be_left_out_of_the_comparison(): void

@@ -23,7 +23,7 @@ class WelcomeUser extends Notification
             ->view('mail.welcome', [
                 'name' => $notifiable->name,
                 'email' => $notifiable->email,
-                'url' => rtrim(config('app.frontend_url'), '/').'/sign-in',
+                'url' => rtrim(config('app.frontend_url'), '/').'/rft-portal',
             ]);
     }
 }

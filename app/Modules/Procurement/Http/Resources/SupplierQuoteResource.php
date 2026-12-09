@@ -37,7 +37,7 @@ class SupplierQuoteResource extends JsonResource
                 'product' => $item->relationLoaded('product') ? $item->product->only(['id', 'sku', 'part_no', 'name', 'unit']) : null,
                 'price' => $item->price,
                 'price_basis' => $item->price_basis,
-                'min_qty' => $item->min_qty,
+                'cost_sar' => $item->cost_sar,
                 'notes' => $item->notes,
             ])),
             'created_at' => $this->created_at,
