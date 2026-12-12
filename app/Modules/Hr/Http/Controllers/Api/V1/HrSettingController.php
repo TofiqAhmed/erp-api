@@ -32,6 +32,10 @@ class HrSettingController extends Controller
             'senior_leave_days' => ['required', 'integer', 'min:0', 'max:365'],
             'senior_after_years' => ['required', 'integer', 'min:1', 'max:50'],
             'ticket_every_years' => ['required', 'integer', 'min:1', 'max:10'],
+            'total_leave_days' => ['sometimes', 'required', 'integer', 'min:0', 'max:365'],
+            'max_carry_forward' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:1000'],
+            'leave_allotment' => ['sometimes', 'required', 'in:after_year,at_start'],
+            'deduct_unpaid_leave' => ['sometimes', 'required', 'boolean'],
         ]))->save();
 
         return response()->json(['data' => $settings]);

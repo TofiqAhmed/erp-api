@@ -19,7 +19,7 @@ class RolesAndPermissionsSeeder extends Seeder
         'products' => ['view', 'manage'],
         'purchase-orders' => ['view', 'create', 'manage', 'approve'],
         'shipments' => ['view', 'manage'],
-        'inventory' => ['view', 'receive'],
+        'inventory' => ['view', 'receive', 'delete-sales'],
         'reports' => ['view'],
         'quotes' => ['view', 'manage'],
         'hr' => ['view', 'manage', 'approve-payroll'],
@@ -38,7 +38,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'suppliers.view', 'suppliers.manage', 'products.view', 'products.manage',
             'purchase-orders.view', 'purchase-orders.create', 'purchase-orders.manage', 'purchase-orders.approve',
             'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive', 'reports.view',
-            'quotes.view', 'quotes.manage', 'hr.view', 'hr.manage', 'hr.approve-payroll',
+            'quotes.view', 'quotes.manage', 'hr.view', 'hr.manage', 'hr.approve-payroll', 'hr.approve-leave',
         ],
         'Regional Director' => [
             'organization.manage-users', 'suppliers.view', 'products.view',
@@ -92,7 +92,7 @@ class RolesAndPermissionsSeeder extends Seeder
         ],
 
         'Human Resource' => [
-            'hr.view', 'hr.manage',
+            'hr.view', 'hr.manage', 'hr.approve-leave',
         ],
 
         'Finance Viewer' => [

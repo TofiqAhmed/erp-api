@@ -176,6 +176,37 @@ class InventoryReportTest extends TestCase
             ->assertJsonPath('batches.0.value_sar', null);
     }
 
+    public function test_stock_value_follows_tallys_own_closing_value_including_negative_stock(): void
+    {
+        // Tally rate 2.5 on 10 units is 25, though the batch cost says SAR 2.
+        $this->stock($this->jeddahWarehouse, 'Counted', [['qty_remaining' => 10, 'tally_qty' => 10, 'tally_rate' => 2.5, 'tally_value' => 25]]);
+        // Negative in Tally, so it lowers the total like it does on the Inventory page.
+        $this->stock($this->jeddahWarehouse, 'Overdrawn', [['qty_remaining' => -4, 'tally_qty' => -4, 'tally_rate' => 10, 'tally_value' => -40]]);
+        // Tally's figure of 3 units valued 30, then 2 more arrived at the same rate.
+        $this->stock($this->jeddahWarehouse, 'Topped up', [['qty_remaining' => 5, 'tally_qty' => 3, 'tally_rate' => 10, 'tally_value' => 30]]);
+
+        Sanctum::actingAs($this->manager);
+
+        $this->getJson('/api/v1/reports/inventory')
+            ->assertOk()
+            ->assertJsonPath('summary.stock_value_sar', 35);
+    }
+
+    public function test_no_cost_filter_lists_only_the_products_flagged_without_a_cost(): void
+    {
+        $this->stock($this->jeddahWarehouse, 'Costed', [['qty_remaining' => 100]]);
+        $this->stock($this->jeddahWarehouse, 'Uncosted', [['qty_remaining' => 100, 'unit_cost_sar' => null]]);
+
+        Sanctum::actingAs($this->manager);
+
+        $this->getJson('/api/v1/reports/inventory?no_cost=1')
+            ->assertOk()
+            ->assertJsonPath('summary.products_without_cost', 1)
+            ->assertJsonCount(1, 'products')
+            ->assertJsonCount(1, 'batches')
+            ->assertJsonPath('products.0.product.name', 'Uncosted');
+    }
+
     public function test_summary_only_skips_the_row_lists(): void
     {
         $this->stock($this->jeddahWarehouse, 'Plenty', [['qty_remaining' => 500]]);

@@ -5,6 +5,7 @@ namespace Tests\Feature\Inventory;
 use App\Models\User;
 use App\Modules\Access\Models\OrgScopeAssignment;
 use App\Modules\Inventory\Models\SaleImport;
+use App\Modules\Inventory\Models\StockLedgerEntry;
 use App\Modules\Organization\Models\Branch;
 use App\Modules\Organization\Models\Company;
 use App\Modules\Organization\Models\Country;
@@ -74,6 +75,10 @@ class SaleImportTest extends TestCase
             $sheet->setCellValue('H'.(5 + $index), $row['outward'] ?? '');
             $sheet->setCellValue('N'.(5 + $index), $row['closing'] ?? '');
             $sheet->setCellValue('B'.(5 + $index), $row['opening'] ?? '');
+            $sheet->setCellValue('C'.(5 + $index), $row['opening_rate'] ?? '');
+            $sheet->setCellValue('D'.(5 + $index), $row['opening_value'] ?? '');
+            $sheet->setCellValue('O'.(5 + $index), $row['closing_rate'] ?? '');
+            $sheet->setCellValue('P'.(5 + $index), $row['closing_value'] ?? '');
             $sheet->setCellValue('I'.(5 + $index), $row['rate'] ?? '');
             $sheet->setCellValue('J'.(5 + $index), $row['value'] ?? '');
             $sheet->setCellValue('K'.(5 + $index), $row['consumption'] ?? '');
@@ -86,6 +91,58 @@ class SaleImportTest extends TestCase
         (new Xlsx($spreadsheet))->save($path);
 
         return new UploadedFile($path, 'sale.xlsx', null, null, true);
+    }
+
+    public function test_a_product_with_no_stock_starts_from_the_opening_balance_with_rate_and_value(): void
+    {
+        Sanctum::actingAs($this->logisticsOfficer);
+        $row = [
+            'name' => 'RICE BASMATI 40 KG', 'opening' => '20.00 Bag', 'opening_rate' => '130.31', 'opening_value' => '2606.24',
+            'outward' => '1.00 Bag', 'rate' => '135.00', 'value' => '135.00',
+            'closing' => '19.00 Bag', 'closing_rate' => '130.31', 'closing_value' => '2475.93',
+        ];
+        $send = fn (bool $commit) => $this->postJson('/api/v1/sales/import', [
+            'file' => $this->buildFile('8-Dec-26', [$row]), 'branch_id' => $this->jeddah->id, 'commit' => $commit,
+        ])->assertOk();
+
+        $send(false)->assertJsonPath('stock.summary.new_products', 1)->assertJsonPath('stock.summary.opening_value', 2606.24);
+        $send(true);
+        // Uploading the same file again changes nothing.
+        $send(true)->assertJsonPath('stock.summary.new_products', 0);
+
+        $this->assertSame(
+            [['RECEIPT', 20.0], ['ADJUSTMENT', -1.0]],
+            StockLedgerEntry::query()->orderBy('id')->get()->map(fn ($entry) => [$entry->type, (float) $entry->qty_delta])->all()
+        );
+        $this->getJson('/api/v1/stock-products')
+            ->assertJsonPath('data.0.total_qty', 19)
+            ->assertJsonPath('data.0.rate', 130.31)
+            ->assertJsonPath('data.0.value', 2475.93)
+            ->assertJsonPath('meta.total_value', 2475.93);
+        $this->assertDatabaseHas('sales', ['qty' => 1, 'value' => 135]);
+    }
+
+    public function test_stock_that_the_next_file_leaves_out_or_blank_becomes_zero(): void
+    {
+        Sanctum::actingAs($this->logisticsOfficer);
+        $other = Product::create([...$this->rice->only(['category_id', 'unit']), 'sku' => '100002', 'part_no' => '100002', 'name' => 'COCONUT MILK']);
+        $stock = fn (string $name) => [
+            'name' => $name, 'opening' => '1.00 Bag', 'closing' => '1.00 Bag', 'closing_rate' => '57.03', 'closing_value' => '57.03',
+        ];
+        $send = fn (string $date, array $rows) => $this->postJson('/api/v1/sales/import', [
+            'file' => $this->buildFile($date, $rows), 'branch_id' => $this->jeddah->id, 'commit' => true,
+        ])->assertOk();
+        $send('8-Dec-26', [$stock($this->rice->name), $stock($other->name)]);
+
+        // The rice shows blank and the coconut milk is not listed at all.
+        $send('9-Dec-26', [['name' => $this->rice->name, 'opening' => '1.00 Bag', 'outward' => '1.00 Bag']])
+            ->assertJsonPath('stock.summary.zeroed', 1)
+            ->assertJsonPath('stock.summary.unmatched', 0);
+
+        $this->getJson('/api/v1/stock-products')
+            ->assertJsonPath('data.0.total_qty', 0)
+            ->assertJsonPath('data.1.total_qty', 0)
+            ->assertJsonPath('meta.total_value', 0);
     }
 
     public function test_preview_reads_outwards_quantity_and_skips_items_with_no_sale(): void

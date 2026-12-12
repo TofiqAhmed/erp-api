@@ -25,4 +25,5 @@ Route::middleware('org-auth')->group(function (): void {
     Route::post('sales/closed-days', [BranchClosedDayController::class, 'store']);
     Route::delete('sales/closed-days/{closedDay}', [BranchClosedDayController::class, 'destroy']);
     Route::get('sales/{saleImport}', [SaleImportController::class, 'show']);
+    Route::delete('sales/{saleImport}', [SaleImportController::class, 'destroy']);
 });

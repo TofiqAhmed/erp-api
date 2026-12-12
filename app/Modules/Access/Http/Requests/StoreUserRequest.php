@@ -5,6 +5,7 @@ namespace App\Modules\Access\Http\Requests;
 use App\Models\User;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StoreUserRequest extends FormRequest
 {
@@ -13,7 +14,9 @@ class StoreUserRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return $this->user()->can('create', User::class);
+        // Linking an employee also needs the right to see employees.
+        return $this->user()->can('create', User::class)
+            && (! $this->filled('employee_id') || $this->user()->can('hr.view'));
     }
 
     /**
@@ -25,13 +28,18 @@ class StoreUserRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
+            'email' => [
+                'required', 'email', 'max:255', 'unique:users,email',
+                Rule::when($this->filled('employee_id'), [Rule::unique('hr_employees', 'email')->ignore($this->integer('employee_id'))]),
+            ],
+            // The employee this login is for; they must not have one already.
+            'employee_id' => ['nullable', 'integer', Rule::exists('hr_employees', 'id')->whereNull('user_id')->whereNull('deleted_at')],
             'password' => ['required', 'string', 'min:8'],
             'employee_code' => ['nullable', 'string', 'max:255'],
             'company_id' => ['nullable', 'integer', 'exists:companies,id'],
             'branch_id' => ['nullable', 'integer', 'exists:branches,id'],
             'is_active' => ['sometimes', 'boolean'],
-            'role' => ['required', 'string', 'exists:roles,name'],
+            'role' => ['required', 'string', 'exists:roles,name', Rule::notIn($this->user()->rolesNotAssignable())],
             'department_ids' => ['sometimes', 'array'],
             'department_ids.*' => ['integer', 'exists:departments,id'],
             'org_scope' => ['required', 'array'],

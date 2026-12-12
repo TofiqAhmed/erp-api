@@ -13,6 +13,7 @@ class StockBatch extends Model
     protected $fillable = [
         'stock_receipt_id', 'product_id', 'warehouse_id', 'batch_number', 'qty_received',
         'qty_remaining', 'manufacture_date', 'expiry_date', 'unit_cost_sar', 'status',
+        'tally_qty', 'tally_rate', 'tally_value',
     ];
 
     protected function casts(): array

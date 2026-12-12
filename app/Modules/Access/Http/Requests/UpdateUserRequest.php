@@ -34,7 +34,7 @@ class UpdateUserRequest extends FormRequest
             'branch_id' => ['nullable', 'integer', 'exists:branches,id'],
             // Nobody can lock themselves out.
             'is_active' => ['sometimes', 'boolean', Rule::when($this->user()->is($user), ['accepted'])],
-            'role' => ['sometimes', 'string', 'exists:roles,name'],
+            'role' => ['sometimes', 'string', 'exists:roles,name', Rule::notIn($this->user()->rolesNotAssignable())],
             'department_ids' => ['sometimes', 'array'],
             'department_ids.*' => ['integer', 'exists:departments,id'],
             'org_scope' => ['sometimes', 'array'],

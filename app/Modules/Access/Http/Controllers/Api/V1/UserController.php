@@ -11,6 +11,9 @@ use App\Modules\Access\Http\Resources\UserResource;
 use App\Modules\Access\Models\OrgScopeAssignment;
 use App\Modules\Access\Notifications\UserInvitation;
 use App\Modules\Access\Services\ScopeResolver;
+use App\Modules\Hr\Models\Employee;
+use App\Modules\Hr\Services\EmployeeAccount;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -49,10 +52,13 @@ class UserController extends Controller
         return (new UserResource($user->load(['departments', 'orgScopeAssignments'])))->response();
     }
 
-    public function store(StoreUserRequest $request): JsonResponse
+    public function store(StoreUserRequest $request, EmployeeAccount $accounts): JsonResponse
     {
         $data = $request->validated();
         $this->ensureScopeIsAllowed($request, $data);
+
+        // Looked up inside the signed-in person's own branches.
+        $employee = empty($data['employee_id']) ? null : Employee::query()->findOrFail($data['employee_id']);
 
         $user = User::create([
             ...collect($data)->only(['name', 'email', 'employee_code', 'company_id', 'branch_id', 'is_active'])->all(),
@@ -60,6 +66,10 @@ class UserController extends Controller
         ]);
 
         $user->assignRole($data['role']);
+
+        if ($employee !== null) {
+            $accounts->link($employee, $user);
+        }
 
         if (! empty($data['department_ids'])) {
             $user->departments()->sync($data['department_ids']);
@@ -200,7 +210,21 @@ class UserController extends Controller
     {
         $this->authorize('delete', $user);
 
-        $user->delete();
+        // Purchase orders, stock entries and the like keep who made them, so
+        // the database refuses to remove such a user.
+        try {
+            DB::transaction(function () use ($user): void {
+                DB::table('sessions')->where('user_id', $user->id)->delete();
+                $user->tokens()->delete();
+                $user->delete();
+            });
+        } catch (QueryException $exception) {
+            if ((string) $exception->getCode() !== '23000') {
+                throw $exception;
+            }
+
+            abort(422, "{$user->name} has records in the system and cannot be deleted. Deactivate this user instead.");
+        }
 
         return response()->json(status: 204);
     }

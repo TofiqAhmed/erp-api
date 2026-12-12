@@ -24,6 +24,7 @@ class RoleListOrderTest extends TestCase
         $this->seed(RolesAndPermissionsSeeder::class);
 
         $user = User::factory()->create();
+        $user->assignRole('Super Admin');
         $user->givePermissionTo(Permission::findOrCreate('organization.manage-roles', 'web'));
         Sanctum::actingAs($user);
 
@@ -59,7 +60,8 @@ class RoleListOrderTest extends TestCase
 
         $response = $this->getJson('/api/v1/roles/options')->assertOk();
 
-        $this->assertSame('Super Admin', $response->json('data.0'));
+        $this->assertSame('CEO', $response->json('data.0'));
+        $this->assertNotContains('Super Admin', $response->json('data'));
         $this->assertContains('Data Entry Operator', $response->json('data'));
         // Names only, never what a role may do.
         $this->assertIsString($response->json('data.0'));

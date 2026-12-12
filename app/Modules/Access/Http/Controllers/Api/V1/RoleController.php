@@ -48,7 +48,9 @@ class RoleController extends Controller
             ? collect()
             : BranchRolePermission::query()->where('branch_id', $branchId)->get()->pluck('permissions', 'role_id');
 
-        $roles = Role::query()->with('permissions:id,name')->get()
+        $roles = Role::query()->with('permissions:id,name')
+            ->whereNotIn('name', $request->user()->rolesNotAssignable())
+            ->get()
             ->sortBy(function (Role $role) {
                 $index = array_search($role->name, self::DISPLAY_ORDER, true);
 
@@ -78,7 +80,9 @@ class RoleController extends Controller
             403
         );
 
-        $names = Role::query()->pluck('name')
+        $names = Role::query()
+            ->whereNotIn('name', $request->user()->rolesNotAssignable())
+            ->pluck('name')
             ->sortBy(function (string $name) {
                 $index = array_search($name, self::DISPLAY_ORDER, true);
 

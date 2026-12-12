@@ -38,7 +38,9 @@ class UserPolicy
      */
     public function update(User $user, User $model): bool
     {
-        return $user->can('organization.manage-users') && $this->withinScope($user, $model);
+        return $user->can('organization.manage-users')
+            && $this->withinScope($user, $model)
+            && $user->canManageSuperAdmins($model);
     }
 
     /**

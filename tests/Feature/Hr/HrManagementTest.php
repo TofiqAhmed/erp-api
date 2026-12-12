@@ -77,13 +77,99 @@ class HrManagementTest extends TestCase
             ->assertJsonPath('data.total_salary', 6000);
         $this->getJson("/api/v1/hr/employees/{$saudi}")->assertJsonPath('data.ticket.eligible', false);
         $this->getJson("/api/v1/hr/employees/{$new}")
-            ->assertJsonPath('data.leave.eligible', false)
+            ->assertJsonPath('data.leave.allotted', 0)
             ->assertJsonPath('data.ticket.eligible', false);
 
         $this->postJson("/api/v1/hr/employees/{$saudi}/air-tickets", ['issued_date' => '2026-06-01'])
             ->assertJsonValidationErrors(['issued_date']);
-        $this->postJson("/api/v1/hr/employees/{$new}/leaves", ['start_date' => '2026-07-01', 'end_date' => '2026-07-05'])
-            ->assertJsonValidationErrors(['start_date']);
+        $this->postJson("/api/v1/hr/employees/{$new}/leaves", ['start_date' => '2026-07-01', 'end_date' => '2026-07-10'])
+            ->assertJsonValidationErrors(['end_date']);
+    }
+
+    public function test_contact_number_country_and_city_are_saved_and_validated(): void
+    {
+        $this->actingAsHr();
+        $id = $this->employee(['phone' => '+966 50 123 4567', 'country' => 'SA', 'city' => 'Jeddah', 'address' => 'Al Rawdah, Street 5']);
+
+        $this->getJson("/api/v1/hr/employees/{$id}")
+            ->assertJsonPath('data.phone', '+966 50 123 4567')
+            ->assertJsonPath('data.country', 'SA')
+            ->assertJsonPath('data.city', 'Jeddah')
+            ->assertJsonPath('data.address', 'Al Rawdah, Street 5');
+
+        $this->postJson('/api/v1/hr/employees', $this->payload(['employee_code' => 'E-2', 'phone' => 'abc', 'country' => 'Saudi']))
+            ->assertJsonValidationErrors(['phone', 'country']);
+    }
+
+    public function test_job_personal_and_bank_details_are_saved_and_validated(): void
+    {
+        $this->actingAsHr();
+        $id = $this->employee([
+            'job_title' => 'Chef', 'blood_group' => 'AB+', 'driving_license_expiry_date' => '2028-05-01', 'bank_account_title' => 'Ali Khan', 'bank_account_number' => '608010167519', 'bank_branch_code' => '0045', 'department' => 'Kitchen', 'nationality' => 'PK', 'iban' => 'sa03 8000 0000 6080 1016 7519',
+            'contract_type' => 'unlimited', 'contract_end_date' => '2027-01-01', 'health_card_expiry_date' => '2027-03-01',
+        ]);
+        $saudi = $this->employee(['employee_code' => 'E-2', 'is_saudi' => true]);
+
+        $this->getJson("/api/v1/hr/employees/{$id}")
+            ->assertJsonPath('data.department', 'Kitchen')
+            ->assertJsonPath('data.blood_group', 'AB+')
+            ->assertJsonPath('data.driving_license_expiry_date', '2028-05-01')
+            ->assertJsonPath('data.bank_account_title', 'Ali Khan')
+            ->assertJsonPath('data.bank_account_number', '608010167519')
+            ->assertJsonPath('data.bank_branch_code', '0045')
+            ->assertJsonPath('data.nationality', 'PK')
+            ->assertJsonPath('data.iban', 'SA0380000000608010167519')
+            ->assertJsonPath('data.contract_end_date', null)
+            ->assertJsonPath('data.health_card_expiry_date', '2027-03-01');
+        $this->getJson("/api/v1/hr/employees/{$saudi}")->assertJsonPath('data.nationality', 'SA');
+
+        $this->postJson('/api/v1/hr/employees', $this->payload([
+            'employee_code' => 'E-3', 'nationality' => 'SA', 'gender' => 'x', 'blood_group' => 'C+',
+            'date_of_birth' => '2030-01-01', 'probation_end_date' => '2019-01-01',
+        ]))->assertJsonValidationErrors(['nationality', 'gender', 'blood_group', 'date_of_birth', 'probation_end_date']);
+    }
+
+    public function test_a_deleted_employee_is_hidden_but_kept_and_cannot_sign_in(): void
+    {
+        $this->actingAsHr();
+        $id = $this->employee(['email' => 'ali@example.com']);
+        $login = User::factory()->create(['email' => 'ali.login@example.com', 'is_active' => true]);
+        Employee::findOrFail($id)->forceFill(['user_id' => $login->id])->save();
+
+        $this->deleteJson("/api/v1/hr/employees/{$id}")->assertNoContent();
+
+        $this->assertSoftDeleted('hr_employees', ['id' => $id]);
+        $this->assertFalse($login->refresh()->is_active);
+        $this->getJson('/api/v1/hr/employees')->assertJsonCount(0, 'data');
+        $this->getJson("/api/v1/hr/employees/{$id}")->assertNotFound();
+        $this->postJson('/api/v1/hr/employees', $this->payload(['employee_code' => 'E-2', 'email' => 'ali@example.com']))
+            ->assertJsonValidationErrors(['email' => 'This email belongs to a deleted employee.']);
+    }
+
+    public function test_an_employee_on_an_unpaid_payroll_cannot_be_deleted(): void
+    {
+        $this->actingAsHr();
+        $id = $this->employee();
+        $this->postJson('/api/v1/hr/payroll', ['month' => '2026-06', 'branch_id' => $this->jeddah->id])->assertCreated();
+
+        $this->deleteJson("/api/v1/hr/employees/{$id}")->assertUnprocessable();
+
+        $this->assertNotSoftDeleted('hr_employees', ['id' => $id]);
+    }
+
+    public function test_only_a_saudi_keeps_a_national_id(): void
+    {
+        $this->actingAsHr();
+        $id = ['national_id_number' => '1012345678', 'national_id_expiry_date' => '2029-01-01'];
+        $saudi = $this->employee([...$id, 'is_saudi' => true]);
+        $expat = $this->employee([...$id, 'employee_code' => 'E-2']);
+
+        $this->getJson("/api/v1/hr/employees/{$saudi}")
+            ->assertJsonPath('data.national_id_number', '1012345678')
+            ->assertJsonPath('data.national_id_expiry_date', '2029-01-01');
+        $this->getJson("/api/v1/hr/employees/{$expat}")
+            ->assertJsonPath('data.national_id_number', null)
+            ->assertJsonPath('data.national_id_expiry_date', null);
     }
 
     public function test_leave_reduces_the_balance_and_cannot_overlap_or_exceed_it(): void
@@ -95,7 +181,7 @@ class HrManagementTest extends TestCase
         $this->postJson($url, ['start_date' => '2026-07-01', 'end_date' => '2026-07-10'])->assertCreated();
         $this->getJson("/api/v1/hr/employees/{$id}")->assertJsonPath('data.leave.balance', 11);
         $this->postJson($url, ['start_date' => '2026-07-10', 'end_date' => '2026-07-11'])->assertJsonValidationErrors(['start_date']);
-        $this->postJson($url, ['start_date' => '2026-08-01', 'end_date' => '2026-08-12'])->assertJsonValidationErrors(['end_date']);
+        $this->postJson($url, ['start_date' => '2026-08-01', 'end_date' => '2026-08-21'])->assertJsonValidationErrors(['end_date']);
     }
 
     public function test_an_increment_changes_the_salary_but_a_bonus_does_not(): void

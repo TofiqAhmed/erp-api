@@ -77,6 +77,36 @@ class SaleImportController extends Controller
         ]);
     }
 
+    /**
+     * Removes one day's sales. Stock is left as it is: it follows the closing
+     * balance in Tally's file, not these rows.
+     */
+    public function destroy(Request $request, SaleImport $saleImport): JsonResponse
+    {
+        abort_unless($request->user()->can('inventory.delete-sales'), 403);
+
+        $branchIds = $this->scopeResolver->accessibleBranchIds($request->user());
+        abort_if($branchIds !== null && ! in_array($saleImport->branch_id, $branchIds, true), 403);
+
+        DB::transaction(function () use ($request, $saleImport): void {
+            // What was removed, by whom, stays on the Activity Logs page.
+            activity()
+                ->performedOn($saleImport)
+                ->causedBy($request->user())
+                ->withProperties([
+                    'branch' => $saleImport->branch?->name,
+                    'sale_date' => $saleImport->sale_date->format('Y-m-d'),
+                    'rows' => $saleImport->sales()->count(),
+                    'total_value' => (float) $saleImport->sales()->sum('value'),
+                ])
+                ->log('deleted sales');
+
+            $saleImport->delete();
+        });
+
+        return response()->json(status: 204);
+    }
+
     public function import(ImportDailySaleRequest $request): JsonResponse
     {
         $branchId = (int) $request->input('branch_id');
@@ -114,9 +144,9 @@ class SaleImportController extends Controller
         $sheet->setCellValue('B1', 'Your Company Name - (from 1-Jan-26)');
         $sheet->setCellValue('B2', "For {$today}");
         $sheet->fromArray(['', 'Opening Balance', '', '', 'Inwards', '', '', 'Outwards', '', '', '', '', '', 'Closing Balance'], null, 'A3');
-        $sheet->fromArray(['', 'Quantity', 'Rate', 'Value', 'Quantity', 'Rate', 'Value', 'Quantity', 'Rate', 'Value', 'Consumption', 'Gross Profit', 'Perc %', 'Quantity'], null, 'A4');
-        $sheet->fromArray(['10 Kg CHICK PEAS ROASTED (CART)', '471.9000 CART', '60.00', '28314.00', '', '', '', '6.4000 CART', '65.00', '416.00', '384.00', '32.00', '7.69 %', '465.5000 CART'], null, 'A5');
-        $sheet->fromArray(['10 KG MATTA SHORT RICE VIJAY 10 KG', '50.00 Bag', '40.00', '2000.00', '', '', '', '', '', '', '', '', '', '50.00 Bag'], null, 'A6');
+        $sheet->fromArray(['', 'Quantity', 'Rate', 'Value', 'Quantity', 'Rate', 'Value', 'Quantity', 'Rate', 'Value', 'Consumption', 'Gross Profit', 'Perc %', 'Quantity', 'Rate', 'Value'], null, 'A4');
+        $sheet->fromArray(['10 Kg CHICK PEAS ROASTED (CART)', '471.9000 CART', '60.00', '28314.00', '', '', '', '6.4000 CART', '65.00', '416.00', '384.00', '32.00', '7.69 %', '465.5000 CART', '60.00', '27930.00'], null, 'A5');
+        $sheet->fromArray(['10 KG MATTA SHORT RICE VIJAY 10 KG', '50.00 Bag', '40.00', '2000.00', '', '', '', '', '', '', '', '', '', '50.00 Bag', '40.00', '2000.00'], null, 'A6');
 
         $writer = new Xlsx($spreadsheet);
 

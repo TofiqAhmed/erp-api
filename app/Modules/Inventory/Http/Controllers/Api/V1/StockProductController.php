@@ -65,20 +65,38 @@ class StockProductController extends Controller
         $products = Product::query()->whereKey($page->getCollection()->pluck('product_id'))->get()->keyBy('id');
         $warehouses = Warehouse::query()->whereKey($page->getCollection()->pluck('warehouse_id'))->get()->keyBy('id');
 
+        $totalValue = StockBatch::query()
+            ->when($branchIds !== null, fn (Builder $query) => $query->whereIn(
+                'warehouse_id',
+                Warehouse::query()->select('id')->whereIn('branch_id', $branchIds)
+            ))
+            ->when($warehouseIds !== [], fn (Builder $query) => $query->whereIn('warehouse_id', $warehouseIds))
+            ->sum('tally_value');
+
         return response()->json([
             'data' => $page->getCollection()->map(function (StockBatch $row) use ($batches, $products, $warehouses, $request): array {
                 $key = "{$row->product_id}-{$row->warehouse_id}";
                 $rowBatches = $batches->get($key, collect());
 
+                $totalQty = round((float) $row->getAttribute('total_qty'), 3);
+                $tally = $rowBatches->first(fn (StockBatch $batch) => $batch->tally_rate !== null);
+
                 return [
                     'key' => $key,
-                    'total_qty' => round((float) $row->getAttribute('total_qty'), 3),
+                    'total_qty' => $totalQty,
+                    // Tally's own figures; stock received since is added at the same rate.
+                    'rate' => $tally === null ? null : (float) $tally->tally_rate,
+                    'value' => $tally === null ? null : round(
+                        (float) $tally->tally_value + ($totalQty - (float) $tally->tally_qty) * (float) $tally->tally_rate,
+                        2
+                    ),
                     'product' => $products->get($row->product_id)?->only(['id', 'sku', 'part_no', 'name', 'unit']),
                     'warehouse' => $warehouses->get($row->warehouse_id)?->only(['id', 'name', 'city']),
                     'batches' => StockBatchResource::collection($rowBatches)->resolve($request),
                 ];
             })->values(),
             'meta' => [
+                'total_value' => round((float) $totalValue, 2),
                 'current_page' => $page->currentPage(),
                 'last_page' => $page->lastPage(),
                 'per_page' => $page->perPage(),

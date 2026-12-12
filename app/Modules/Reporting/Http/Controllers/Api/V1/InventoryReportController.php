@@ -48,6 +48,7 @@ class InventoryReportController extends Controller
             'warehouse_id' => ['nullable', 'integer'],
             'threshold' => ['nullable', 'numeric', 'min:0'],
             'summary_only' => ['nullable', 'boolean'],
+            'no_cost' => ['nullable', 'boolean'],
         ]);
 
         $threshold = (float) ($filters['threshold'] ?? 10);
@@ -81,6 +82,11 @@ class InventoryReportController extends Controller
 
         if ($filters['status'] ?? null) {
             $rows = $rows->where('status', $filters['status'])->values();
+        }
+
+        // On-hand products no cost could be found for, as counted in the summary.
+        if ($filters['no_cost'] ?? false) {
+            $rows = $rows->filter(fn (array $row) => $this->lacksCost($row))->values();
         }
 
         $rowKeys = $rows->pluck('key')->flip();
@@ -193,7 +199,7 @@ class InventoryReportController extends Controller
                     'status' => $status,
                     'on_hand' => $onHand,
                     'unit_cost_sar' => $estimatedCost === null ? null : round($estimatedCost, 4),
-                    'stock_value_sar' => round((float) $active->where('qty_remaining', '>', 0)->sum(fn (StockBatch $b) => (float) $b->qty_remaining * $this->unitCost($b, $estimatedCost)), 2),
+                    'stock_value_sar' => $this->stockValue($group, $active, $onHand, $estimatedCost),
                     'batches_count' => $group->where('qty_remaining', '!=', 0)->count(),
                     'sold_recently' => round($soldQty, 3),
                     'days_left' => $perDay > 0 ? round(max($branchStock, 0) / $perDay, 1) : null,
@@ -222,7 +228,7 @@ class InventoryReportController extends Controller
             ],
             'stock_value_sar' => round((float) $rows->sum('stock_value_sar'), 2),
             // On-hand products no cost could be found for, so they add 0 to the value.
-            'products_without_cost' => $rows->filter(fn (array $row) => $row['on_hand'] > 0 && $row['stock_value_sar'] <= 0)->count(),
+            'products_without_cost' => $rows->filter(fn (array $row) => $this->lacksCost($row))->count(),
             'received_last_30_days' => StockReceipt::query()
                 ->whereIn('warehouse_id', $warehouses->keys())
                 ->whereDate('received_date', '>=', today()->subDays(30))
@@ -232,6 +238,33 @@ class InventoryReportController extends Controller
                 'gross_profit' => round($sales['gross_profit'], 2),
             ],
         ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     */
+    private function lacksCost(array $row): bool
+    {
+        return $row['on_hand'] > 0 && $row['stock_value_sar'] <= 0;
+    }
+
+    /**
+     * Same basis as the Inventory page: Tally's own closing value (negative
+     * stock included), plus stock received since at Tally's rate. Items Tally
+     * never reported are valued from the batch cost, else the sales cost.
+     *
+     * @param  Collection<int, StockBatch>  $group
+     * @param  Collection<int, StockBatch>  $active
+     */
+    private function stockValue(Collection $group, Collection $active, float $onHand, ?float $estimatedCost): float
+    {
+        $tally = $group->first(fn (StockBatch $batch) => $batch->tally_rate !== null);
+
+        if ($tally !== null) {
+            return round((float) $tally->tally_value + ($onHand - (float) $tally->tally_qty) * (float) $tally->tally_rate, 2);
+        }
+
+        return round((float) $active->where('qty_remaining', '>', 0)->sum(fn (StockBatch $b) => (float) $b->qty_remaining * $this->unitCost($b, $estimatedCost)), 2);
     }
 
     /**

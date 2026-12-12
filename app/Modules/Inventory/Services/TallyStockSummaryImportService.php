@@ -13,6 +13,7 @@ use App\Modules\Procurement\Models\UnitOfMeasure;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use RuntimeException;
 
 class TallyStockSummaryImportService
@@ -31,6 +32,13 @@ class TallyStockSummaryImportService
      * file. The gap is absorbed into one running "sync" batch per product
      * (real receipt batches are never touched), recorded as a dated
      * stock-ledger adjustment.
+     *
+     * A product with no stock here yet starts from the file's Opening Balance
+     * and then moves to the Closing Balance, so its history reads as opening
+     * stock followed by the day's sales. Closing rate and value are kept too.
+     *
+     * Tally writes zero as a blank cell, and leaves an item with nothing at
+     * all out of the file, so stock held here for such an item becomes zero.
      *
      * @return array{summary: array<string, mixed>, rows: array<int, array<string, mixed>>}
      */
@@ -60,6 +68,13 @@ class TallyStockSummaryImportService
 
         $rows = [];
         $openings = [];
+        $stocked = StockBatch::query()
+            ->where('warehouse_id', $warehouse?->id ?? -1)
+            ->distinct()
+            ->pluck('product_id')
+            ->flip();
+        $openingValue = 0.0;
+        $closingValue = 0.0;
 
         for ($row = 5; $row <= $highestRow; $row++) {
             $name = trim((string) $sheet->getCell("A{$row}")->getFormattedValue());
@@ -77,7 +92,21 @@ class TallyStockSummaryImportService
                 $openings[$named->id] = ['name' => $named->name, 'unit' => $openingUnit ?? $named->unit, 'qty' => $openingQty ?? 0.0];
             }
 
-            [$qty, $unitLabel] = $this->parseQtyAndUnit((string) $sheet->getCell("N{$row}")->getFormattedValue());
+            $closingCell = trim((string) $sheet->getCell("N{$row}")->getFormattedValue());
+            [$qty, $unitLabel] = $this->parseQtyAndUnit($closingCell);
+
+            if ($closingCell === '') {
+                // Nothing there, nothing moved and nothing held: no stock to record.
+                $idle = collect(['B', 'E', 'H'])->every(
+                    fn (string $column) => trim((string) $sheet->getCell("{$column}{$row}")->getFormattedValue()) === ''
+                );
+
+                if ($named !== null && $idle && ! $stocked->has($named->id)) {
+                    continue;
+                }
+
+                $qty = 0.0;
+            }
 
             if ($qty === null) {
                 $rows[] = $this->invalidRow($row, $name, null, 'Could not read the Closing Balance quantity.');
@@ -113,6 +142,17 @@ class TallyStockSummaryImportService
                 : 0.0;
             $reconcileQty = round($previousQty - $pendingQty, 3);
 
+            [$openingQty] = $this->parseQtyAndUnit((string) $sheet->getCell("B{$row}")->getFormattedValue());
+            $openingRate = $this->parseNumber($sheet, "C{$row}");
+            $closingRate = $this->parseNumber($sheet, "O{$row}");
+            $value = $this->parseNumber($sheet, "P{$row}");
+            $isNew = ! $stocked->has($product->id);
+
+            if ($isNew) {
+                $openingValue += $this->parseNumber($sheet, "D{$row}") ?? 0;
+            }
+            $closingValue += $value ?? 0;
+
             $warnings = [];
 
             if ($product->unit && $unitLabel && $this->normalize($product->unit) !== $this->normalize($unitLabel)) {
@@ -135,6 +175,12 @@ class TallyStockSummaryImportService
                 'previous_qty' => round($previousQty, 3),
                 'pending_qty' => round($pendingQty, 3),
                 'tally_qty' => $qty,
+                'is_new' => $isNew,
+                'opening_qty' => $openingQty,
+                // Tally leaves the closing rate out when nothing is left.
+                'rate' => $closingRate ?? $openingRate,
+                // An empty closing balance is worth nothing.
+                'value' => $closingCell === '' ? 0.0 : $value,
                 'delta' => round($qty - $reconcileQty, 3),
                 'valid' => true,
                 'reason' => null,
@@ -143,14 +189,24 @@ class TallyStockSummaryImportService
         }
 
         $matched = count(array_filter($rows, fn (array $r) => $r['valid']));
+        $unmatched = count($rows) - $matched;
+
+        $left = $warehouse === null
+            ? []
+            : $this->rowsLeftOut($warehouse, $asOfDate, array_filter(array_column($rows, 'product_id')), $highestRow);
+        $rows = [...$rows, ...$left];
 
         $summary = [
             'as_of_date' => $asOfDate->toDateString(),
             'source_label' => $sourceLabel,
             'warehouse_name' => $warehouseName,
-            'total_rows' => count($rows),
+            'total_rows' => $matched + $unmatched,
             'matched' => $matched,
-            'unmatched' => count($rows) - $matched,
+            'unmatched' => $unmatched,
+            'zeroed' => count($left),
+            'new_products' => count(array_filter($rows, fn (array $r) => $r['valid'] && $r['is_new'])),
+            'opening_value' => round($openingValue, 2),
+            'closing_value' => round($closingValue, 2),
             'committed' => $commit,
         ];
 
@@ -213,7 +269,17 @@ class TallyStockSummaryImportService
         // of the gap the plug is meant to cover.
         $pendingQty = $this->unreconciledRealQty($row['product_id'], $warehouse->id, $asOfDate);
 
-        $target = round($row['tally_qty'] - ($otherBatchesTotal - $pendingQty), 3);
+        $offset = $otherBatchesTotal - $pendingQty;
+        $target = round($row['tally_qty'] - $offset, 3);
+        $opening = $row['opening_qty'] === null ? $target : round($row['opening_qty'] - $offset, 3);
+
+        // Files without closing rate and value leave the earlier ones alone.
+        $figures = $row['value'] === null && $row['rate'] === null ? [] : [
+            'unit_cost_sar' => $row['rate'],
+            'tally_qty' => $row['tally_qty'],
+            'tally_rate' => $row['rate'],
+            'tally_value' => $row['value'] ?? 0,
+        ];
 
         if ($batch === null) {
             $receipt = StockReceipt::query()->create([
@@ -221,28 +287,22 @@ class TallyStockSummaryImportService
                 'product_id' => $row['product_id'],
                 'received_date' => $asOfDate->toDateString(),
                 'received_by' => $userId,
-                'gross_qty' => $target,
+                'gross_qty' => $opening,
                 'uom_id' => $this->resolveUomId($row['product_id'], $row['unit']),
-                'notes' => 'Auto-created from Tally stock summary sync.',
+                'notes' => 'Opening stock from Tally stock summary.',
             ]);
 
             $batch = $receipt->batches()->create([
                 'product_id' => $row['product_id'],
                 'warehouse_id' => $warehouse->id,
                 'batch_number' => self::SYNC_BATCH_NUMBER,
-                'qty_received' => $target,
+                'qty_received' => $opening,
                 'qty_remaining' => $target,
                 'status' => $target > 0 ? 'AVAILABLE' : 'DEPLETED',
+                ...$figures,
             ]);
 
-            $batch->ledgerEntries()->create([
-                'type' => 'RECEIPT',
-                'qty_delta' => $target,
-                'balance_after' => $target,
-                'reference_type' => StockSummaryImport::class,
-                'reference_id' => $importId,
-                'created_by' => $userId,
-            ]);
+            $this->recordOpening($batch, $opening, $target, $importId, $userId);
 
             return;
         }
@@ -254,6 +314,19 @@ class TallyStockSummaryImportService
             ->where('reference_type', StockSummaryImport::class)
             ->where('reference_id', $importId)
             ->delete();
+
+        // This was the product's first file and it is being uploaded again.
+        if ($batch->ledgerEntries()->doesntExist()) {
+            $batch->update([
+                'qty_received' => $opening,
+                'qty_remaining' => $target,
+                'status' => $target > 0 ? 'AVAILABLE' : 'DEPLETED',
+                ...$figures,
+            ]);
+            $this->recordOpening($batch, $opening, $target, $importId, $userId);
+
+            return;
+        }
 
         $latestAppliedDate = StockSummaryImport::query()
             ->whereIn('id', $batch->ledgerEntries()
@@ -281,8 +354,90 @@ class TallyStockSummaryImportService
             $batch->update([
                 'qty_remaining' => $target,
                 'status' => $target > 0 ? 'AVAILABLE' : 'DEPLETED',
+                ...$figures,
             ]);
         }
+    }
+
+    /**
+     * Products with stock here that the file does not mention: Tally holds
+     * none of them. Stock received on or after the file's date is left alone.
+     *
+     * @param  array<int, int>  $listed  Product ids the file does mention.
+     * @return list<array<string, mixed>>
+     */
+    private function rowsLeftOut(Warehouse $warehouse, Carbon $asOfDate, array $listed, int $lastRow): array
+    {
+        $held = StockBatch::query()
+            ->where('warehouse_id', $warehouse->id)
+            ->whereNotIn('product_id', $listed)
+            ->get()
+            ->groupBy('product_id');
+        $products = Product::query()->whereKey($held->keys())->get(['id', 'name', 'unit'])->keyBy('id');
+        $rows = [];
+
+        foreach ($held as $productId => $batches) {
+            $previousQty = (float) $batches->sum('qty_remaining');
+            $pendingQty = $this->unreconciledRealQty($productId, $warehouse->id, $asOfDate);
+            $reconcileQty = round($previousQty - $pendingQty, 3);
+            $tally = $batches->firstWhere('batch_number', self::SYNC_BATCH_NUMBER);
+
+            if ($reconcileQty === 0.0 && (float) ($tally?->tally_value ?? 0) === 0.0) {
+                continue;
+            }
+
+            $rows[] = [
+                // Numbered after the file's rows, as they are not in it.
+                'row_number' => $lastRow + count($rows) + 1,
+                'name' => $products->get($productId)?->name,
+                'unit' => $products->get($productId)?->unit,
+                'product_id' => $productId,
+                'previous_qty' => round($previousQty, 3),
+                'pending_qty' => round($pendingQty, 3),
+                'tally_qty' => 0.0,
+                'is_new' => false,
+                'opening_qty' => null,
+                'rate' => $tally?->tally_rate === null ? null : (float) $tally->tally_rate,
+                'value' => 0.0,
+                'delta' => round(-$reconcileQty, 3),
+                'valid' => true,
+                'reason' => null,
+                'warnings' => ['Not in the file, so the stock becomes zero.'],
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * The opening stock first, then what the day changed.
+     */
+    private function recordOpening(StockBatch $batch, float $opening, float $closing, int $importId, int $userId): void
+    {
+        $entry = [
+            'reference_type' => StockSummaryImport::class,
+            'reference_id' => $importId,
+            'created_by' => $userId,
+        ];
+
+        $batch->ledgerEntries()->create(['type' => 'RECEIPT', 'qty_delta' => $opening, 'balance_after' => $opening, ...$entry]);
+
+        if (round($closing - $opening, 3) !== 0.0) {
+            $batch->ledgerEntries()->create(['type' => 'ADJUSTMENT', 'qty_delta' => round($closing - $opening, 3), 'balance_after' => $closing, ...$entry]);
+        }
+    }
+
+    private function parseNumber(Worksheet $sheet, string $cell): ?float
+    {
+        $raw = $sheet->getCell($cell)->getValue();
+
+        if (is_numeric($raw)) {
+            return (float) $raw;
+        }
+
+        return preg_match('/^(-?[\d,.]+)/', trim((string) $raw), $matches)
+            ? (float) str_replace(',', '', $matches[1])
+            : null;
     }
 
     /**
@@ -360,6 +515,10 @@ class TallyStockSummaryImportService
             'previous_qty' => null,
             'pending_qty' => null,
             'tally_qty' => null,
+            'is_new' => false,
+            'opening_qty' => null,
+            'rate' => null,
+            'value' => null,
             'delta' => null,
             'valid' => false,
             'reason' => $reason,

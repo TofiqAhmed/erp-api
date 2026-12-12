@@ -5,9 +5,9 @@ namespace App\Modules\Hr\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Modules\Hr\Models\Employee;
 use App\Modules\Hr\Services\Entitlements;
+use App\Modules\Hr\Services\LeaveService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -48,31 +48,20 @@ class EmployeeRecordController extends Controller
         return response()->json(['message' => 'Saved.'], 201);
     }
 
-    public function storeLeave(Request $request, Employee $employee): JsonResponse
+    /**
+     * Leave HR enters on someone's behalf: it is approved as it is saved.
+     */
+    public function storeLeave(Request $request, Employee $employee, LeaveService $leaves): JsonResponse
     {
         abort_unless($request->user()->can('hr.manage'), 403);
 
         $data = $request->validate([
-            'start_date' => ['required', 'date', 'after_or_equal:'.$employee->joining_date->format('Y-m-d')],
-            'end_date' => ['required', 'date', 'after_or_equal:start_date'],
-            'note' => ['nullable', 'string', 'max:500'],
+            ...LeaveService::rules(),
+            'paid_days' => ['nullable', 'integer', 'min:0'],
         ]);
-        // Calendar days, both ends included.
-        $days = (int) Carbon::parse($data['start_date'])->diffInDays(Carbon::parse($data['end_date'])) + 1;
+        $paid = isset($data['paid_days']) ? (int) $data['paid_days'] : null;
 
-        DB::transaction(function () use ($request, $employee, $data, $days): void {
-            $locked = Employee::query()->lockForUpdate()->findOrFail($employee->id);
-            $leave = $this->entitlements->for($locked)['leave'];
-
-            $this->failIf(! $leave['eligible'], 'start_date', (string) $leave['reason']);
-            $this->failIf($days > $leave['balance'], 'end_date', "Only {$leave['balance']} day(s) of leave are left.");
-            $this->failIf($locked->leaves()
-                ->whereDate('start_date', '<=', $data['end_date'])
-                ->whereDate('end_date', '>=', $data['start_date'])
-                ->exists(), 'start_date', 'This overlaps leave already recorded.');
-
-            $locked->leaves()->create([...$data, 'days' => $days, 'created_by' => $request->user()->id]);
-        });
+        $leaves->create($employee, $data, 'approved', $request->user(), $paid);
 
         return response()->json(['message' => 'Saved.'], 201);
     }

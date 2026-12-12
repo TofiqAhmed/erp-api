@@ -4,6 +4,7 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use App\Modules\Access\Models\OrgScopeAssignment;
+use App\Modules\Access\Services\PermissionResolver;
 use App\Modules\Organization\Models\Branch;
 use App\Modules\Organization\Models\Company;
 use App\Modules\Organization\Models\Department;
@@ -50,6 +51,27 @@ class User extends Authenticatable
     public function branch(): BelongsTo
     {
         return $this->belongsTo(Branch::class);
+    }
+
+    public function isSuperAdmin(): bool
+    {
+        return $this->hasRole(PermissionResolver::SUPER_ADMIN);
+    }
+
+    /**
+     * Only a Super Admin may hand out, or touch, the Super Admin role.
+     */
+    public function canManageSuperAdmins(?User $target = null): bool
+    {
+        return $this->isSuperAdmin() || ($target !== null && ! $target->isSuperAdmin());
+    }
+
+    /**
+     * @return list<string> Roles this user is not allowed to give anyone.
+     */
+    public function rolesNotAssignable(): array
+    {
+        return $this->isSuperAdmin() ? [] : [PermissionResolver::SUPER_ADMIN];
     }
 
     /**

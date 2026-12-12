@@ -24,7 +24,7 @@ class InviteUsersRequest extends FormRequest
             // Someone who hasn't accepted yet may be invited again.
             'emails.*' => ['required', 'email', 'max:255', 'distinct:ignore_case', Rule::unique('users', 'email')->whereNull('invited_at')],
             'note' => ['nullable', 'string', 'max:1000'],
-            'role' => ['required', 'string', 'exists:roles,name'],
+            'role' => ['required', 'string', 'exists:roles,name', Rule::notIn($this->user()->rolesNotAssignable())],
             'company_id' => ['nullable', 'integer', 'exists:companies,id'],
             'branch_id' => ['nullable', 'integer', 'exists:branches,id'],
             'org_scope' => ['required', 'array'],

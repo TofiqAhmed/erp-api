@@ -5,6 +5,8 @@ namespace App\Modules\Hr\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Modules\Access\Services\ScopeResolver;
 use App\Modules\Hr\Models\Employee;
+use App\Modules\Hr\Models\HrSetting;
+use App\Modules\Hr\Models\Leave;
 use App\Modules\Hr\Models\PayrollItem;
 use App\Modules\Hr\Models\PayrollRun;
 use Illuminate\Http\JsonResponse;
@@ -71,20 +73,35 @@ class PayrollController extends Controller
             ->where(fn ($query) => $query->whereNull('end_date')->orWhereDate('end_date', '>=', $start))
             ->with(['salaryAdjustments' => fn ($query) => $query
                 ->whereDate('effective_date', '>=', $start)
-                ->whereDate('effective_date', '<=', $end)])
+                ->whereDate('effective_date', '<=', $end),
+                'leaves' => fn ($query) => $query
+                    ->where('status', 'approved')
+                    ->where('unpaid_days', '>', 0)
+                    ->whereDate('start_date', '<=', $end)
+                    ->whereDate('end_date', '>=', $start)])
             ->get();
+        $deductUnpaid = HrSetting::current()->deduct_unpaid_leave;
 
         $this->failIf($employees->isEmpty(), 'branch_id', 'This branch has no employees for that month.');
 
-        $run = DB::transaction(function () use ($request, $data, $employees): PayrollRun {
+        $run = DB::transaction(function () use ($request, $data, $employees, $start, $end, $deductUnpaid): PayrollRun {
             $run = PayrollRun::create([...$data, 'status' => 'draft', 'created_by' => $request->user()->id]);
 
             foreach ($employees as $employee) {
+                // A day's pay is a thirtieth of the monthly salary.
+                $unpaid = $deductUnpaid
+                    ? min(30, $employee->leaves->sum(fn (Leave $leave) => $leave->unpaidDaysBetween($start, $end)))
+                    : 0;
+                $monthly = $employee->basic_salary + $employee->housing_allowance
+                    + $employee->transport_allowance + $employee->other_allowance;
+
                 $run->items()->create([
                     'employee_id' => $employee->id,
                     ...$employee->only(['basic_salary', 'housing_allowance', 'transport_allowance', 'other_allowance']),
                     'bonus' => $employee->salaryAdjustments->where('type', 'bonus')->sum('amount'),
                     'incentive' => $employee->salaryAdjustments->where('type', 'incentive')->sum('amount'),
+                    'deduction' => round($monthly / 30 * $unpaid, 2),
+                    'deduction_note' => $unpaid > 0 ? "Unpaid leave: {$unpaid} day(s)" : null,
                 ]);
             }
 
