@@ -4,6 +4,7 @@ namespace App\Modules\Hr\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Modules\Access\Services\ScopeResolver;
 use App\Modules\Hr\Http\Requests\SaveEmployeeRequest;
 use App\Modules\Hr\Models\Employee;
 use App\Modules\Hr\Services\EmployeeAccount;
@@ -35,7 +36,15 @@ class EmployeeController extends Controller
 
         $employees = Employee::query()->with(['branch:id,name,code', 'user.roles:id,name'])->orderBy('name')->get();
 
-        return response()->json(['data' => $employees->map(fn (Employee $employee) => $this->present($employee))]);
+        // An account with the same email counts too, even if it was never linked.
+        $accountEmails = User::query()->whereIn('email', $employees->pluck('email')->filter())->pluck('email')
+            ->map(fn (string $email) => mb_strtolower($email))->flip();
+
+        return response()->json(['data' => $employees->map(fn (Employee $employee) => [
+            ...$this->present($employee),
+            'has_account' => $employee->user_id !== null
+                || ($employee->email !== null && $accountEmails->has(mb_strtolower($employee->email))),
+        ])]);
     }
 
     /**
@@ -46,6 +55,30 @@ class EmployeeController extends Controller
         abort_unless($request->user()->can('hr.manage'), 403);
 
         return response()->json(['data' => ['employee_code' => $this->codes->next()]]);
+    }
+
+    /**
+     * Login accounts that have no employee record yet, to add one for them.
+     */
+    public function linkableUsers(Request $request, ScopeResolver $scopeResolver): JsonResponse
+    {
+        abort_unless($request->user()->can('hr.manage'), 403);
+
+        $branchIds = $scopeResolver->accessibleBranchIds($request->user());
+        // Deleted employees count too: their account and email stay theirs.
+        // The employee being edited doesn't hold their own email against them.
+        $employees = Employee::withoutGlobalScopes()->whereKeyNot($request->integer('employee_id'));
+        $hidden = $request->user()->rolesNotAssignable();
+
+        $users = User::query()
+            ->whereNotIn('id', (clone $employees)->whereNotNull('user_id')->select('user_id'))
+            ->whereNotIn('email', (clone $employees)->whereNotNull('email')->select('email'))
+            ->when($branchIds !== null, fn ($query) => $query->whereIn('branch_id', $branchIds))
+            ->when($hidden !== [], fn ($query) => $query->whereDoesntHave('roles', fn ($roles) => $roles->whereIn('name', $hidden)))
+            ->orderBy('name')
+            ->get(['id', 'name', 'email', 'branch_id']);
+
+        return response()->json(['data' => $users]);
     }
 
     public function show(Request $request, Employee $employee): JsonResponse
@@ -89,6 +122,9 @@ class EmployeeController extends Controller
 
                     if ($request->boolean('create_login')) {
                         $this->accounts->create($employee, $data['email'], $data['password'], $data['role']);
+                    } elseif ($employee->user !== null) {
+                        // An existing account: off if the employee isn't active.
+                        $this->accounts->link($employee, $employee->user);
                     }
 
                     return $employee;
@@ -114,9 +150,18 @@ class EmployeeController extends Controller
             unset($attributes['user_id']);
         }
 
-        DB::transaction(function () use ($employee, $attributes): void {
+        $wasUnlinked = $employee->user_id === null;
+
+        DB::transaction(function () use ($employee, $attributes, $wasUnlinked): void {
             $employee->update($attributes);
-            $this->accounts->syncWithStatus($employee->refresh());
+            $employee->refresh();
+
+            // A newly linked account is never switched back on by linking it.
+            if ($wasUnlinked && $employee->user !== null) {
+                $this->accounts->link($employee, $employee->user);
+            } else {
+                $this->accounts->syncWithStatus($employee);
+            }
         });
 
         return response()->json(['data' => ['id' => $employee->id]]);
@@ -172,6 +217,13 @@ class EmployeeController extends Controller
 
         foreach (self::MONEY_AND_COUNTS as $field) {
             $data[$field] ??= 0;
+        }
+
+        // An allowance left empty is none.
+        foreach (['housing_allowance', 'transport_allowance', 'other_allowance'] as $field) {
+            if (array_key_exists($field, $data)) {
+                $data[$field] ??= 0;
+            }
         }
 
         // A new employee starts active; an update that leaves it out keeps it.

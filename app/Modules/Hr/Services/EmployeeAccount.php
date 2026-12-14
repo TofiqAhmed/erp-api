@@ -58,6 +58,7 @@ class EmployeeAccount
         $employee->forceFill(['user_id' => $user->id, 'email' => $user->email])->save();
 
         if (! $employee->canSignIn()) {
+            $this->protectSuperAdmin($user);
             $user->forceFill(['is_active' => false])->save();
         }
     }

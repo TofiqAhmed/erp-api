@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::middleware('org-auth')->prefix('hr')->group(function (): void {
     Route::get('employees/next-code', [EmployeeController::class, 'nextCode']);
+    Route::get('employees/linkable-users', [EmployeeController::class, 'linkableUsers']);
     Route::apiResource('employees', EmployeeController::class);
     Route::post('employees/{employee}/login', [EmployeeController::class, 'storeLogin']);
     Route::post('employees/{employee}/photo', [EmployeeDocumentController::class, 'storePhoto']);

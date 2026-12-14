@@ -96,6 +96,11 @@ class SaveEmployeeRequest extends FormRequest
             'create_login' => ['sometimes', 'boolean'],
             'password' => [Rule::requiredIf($createLogin), 'nullable', 'string', 'min:8', 'max:255'],
             'role' => [Rule::requiredIf($createLogin), 'nullable', 'string', 'exists:roles,name', Rule::notIn($this->user()->rolesNotAssignable())],
+            // Always filled in by the form; left as it is when not sent.
+            'basic_salary' => ['sometimes', 'required', 'numeric', 'min:0', 'max:9999999999'],
+            'housing_allowance' => ['nullable', 'numeric', 'min:0', 'max:9999999999'],
+            'transport_allowance' => ['nullable', 'numeric', 'min:0', 'max:9999999999'],
+            'other_allowance' => ['nullable', 'numeric', 'min:0', 'max:9999999999'],
             'leave_taken_before' => ['nullable', 'integer', 'min:0', 'max:2000'],
             'tickets_used_before' => ['nullable', 'integer', 'min:0', 'max:100'],
         ];

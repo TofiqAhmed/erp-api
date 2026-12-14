@@ -40,7 +40,7 @@ class Employee extends Model
     protected $table = 'hr_employees';
 
     protected $fillable = [
-        'branch_id', 'user_id', 'employee_code', 'name', 'email', 'phone', 'country', 'city', 'address', 'job_title', 'photo_path', 'is_saudi', 'iqama_number', 'iqama_expiry_date', 'passport_number', 'passport_expiry_date', 'joining_date', 'end_date', 'status',
+        'branch_id', 'user_id', 'employee_code', 'name', 'email', 'phone', 'country', 'city', 'address', 'job_title', 'photo_path', 'is_saudi', 'iqama_number', 'iqama_expiry_date', 'passport_number', 'passport_expiry_date', 'joining_date', 'end_date', 'status', 'basic_salary', 'housing_allowance', 'transport_allowance', 'other_allowance',
         'leave_taken_before', 'tickets_used_before',
         'department', 'gender', 'date_of_birth', 'nationality', 'contract_type', 'contract_end_date', 'probation_end_date',
         'health_card_number', 'health_card_expiry_date', 'bank_name', 'bank_account_title', 'bank_account_number', 'iban', 'bank_branch_code',
@@ -105,6 +105,10 @@ class Employee extends Model
     {
         return [
             'is_saudi' => 'boolean',
+            'basic_salary' => 'float',
+            'housing_allowance' => 'float',
+            'transport_allowance' => 'float',
+            'other_allowance' => 'float',
             'date_of_birth' => 'date:Y-m-d',
             'contract_end_date' => 'date:Y-m-d',
             'probation_end_date' => 'date:Y-m-d',
