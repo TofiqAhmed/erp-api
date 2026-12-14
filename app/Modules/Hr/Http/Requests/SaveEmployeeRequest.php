@@ -15,7 +15,7 @@ class SaveEmployeeRequest extends FormRequest
     {
         // Creating a login gives someone access to the system, so it needs the
         // same right as adding a user.
-        return $this->user()->can('hr.manage')
+        return $this->user()->can($this->route('employee') === null ? 'employees.create' : 'employees.edit')
             && (! $this->boolean('create_login') || $this->user()->can('create', User::class));
     }
 

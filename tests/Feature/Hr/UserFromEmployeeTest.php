@@ -30,7 +30,7 @@ class UserFromEmployeeTest extends TestCase
         $admin = User::factory()->create();
         $admin->givePermissionTo(
             Permission::findOrCreate('organization.manage-users', 'web'),
-            Permission::findOrCreate('hr.view', 'web'),
+            Permission::findOrCreate('employees.view', 'web'),
         );
         OrgScopeAssignment::create(['user_id' => $admin->id, 'scope_type' => 'global', 'scope_id' => null]);
         Sanctum::actingAs($admin);

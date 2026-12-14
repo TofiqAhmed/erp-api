@@ -63,7 +63,7 @@ class RoleController extends Controller
             ->map(fn (Role $role) => [
                 'id' => $role->id,
                 'name' => $role->name,
-                'permissions' => $overrides->get($role->id) ?? $role->permissions->pluck('name'),
+                'permissions' => $overrides->get($role->id) ?? $role->permissions->pluck('name')->reject(fn (string $name) => str_starts_with($name, 'hr.'))->values(),
                 'is_custom' => $overrides->has($role->id),
             ]);
 
@@ -100,6 +100,6 @@ class RoleController extends Controller
     {
         abort_unless($request->user()->can('organization.manage-roles'), 403);
 
-        return response()->json(['data' => Permission::query()->orderBy('name')->pluck('name')]);
+        return response()->json(['data' => Permission::query()->where('name', 'not like', 'hr.%')->orderBy('name')->pluck('name')]);
     }
 }

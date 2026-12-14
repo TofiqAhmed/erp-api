@@ -75,7 +75,7 @@ class LeaveNotifications
     {
         // The employee may be outside the branches the one acting can see: it is their own.
         $employee = Employee::query()->withoutGlobalScope(OrgScope::class)->findOrFail($leave->employee_id);
-        $approvers = $this->notifier->usersAllowedTo('hr.approve-leave', $employee->branch_id)
+        $approvers = $this->notifier->usersAllowedTo('leaves.approve', $employee->branch_id)
             // Nobody decides on their own leave.
             ->where('id', '!=', $employee->user_id);
 

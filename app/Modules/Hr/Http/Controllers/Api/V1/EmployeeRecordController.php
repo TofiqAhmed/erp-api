@@ -21,7 +21,7 @@ class EmployeeRecordController extends Controller
      */
     public function storeLeave(Request $request, Employee $employee, LeaveService $leaves, LeaveNotifications $notifications): JsonResponse
     {
-        abort_unless($request->user()->can('hr.manage'), 403);
+        abort_unless($request->user()->can('leaves.manage'), 403);
 
         $data = $request->validate([
             ...LeaveService::rules(),
@@ -36,7 +36,7 @@ class EmployeeRecordController extends Controller
 
     public function storeAirTicket(Request $request, Employee $employee): JsonResponse
     {
-        abort_unless($request->user()->can('hr.manage'), 403);
+        abort_unless($request->user()->can('leaves.manage'), 403);
 
         $data = $request->validate([
             'issued_date' => ['required', 'date'],
@@ -55,7 +55,7 @@ class EmployeeRecordController extends Controller
      */
     public function destroy(Request $request, Employee $employee, string $type, int $record, LeaveNotifications $notifications): JsonResponse
     {
-        abort_unless($request->user()->can('hr.manage'), 403);
+        abort_unless($request->user()->can('leaves.manage'), 403);
 
         $removed = DB::transaction(function () use ($employee, $type, $record) {
             $relation = match ($type) {

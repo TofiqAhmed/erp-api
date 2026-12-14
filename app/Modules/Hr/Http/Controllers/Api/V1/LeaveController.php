@@ -245,7 +245,7 @@ class LeaveController extends Controller
      */
     public function setBalance(Request $request, Employee $employee): JsonResponse
     {
-        abort_unless($request->user()->can('hr.manage'), 403);
+        abort_unless($request->user()->can('leaves.manage'), 403);
 
         $data = $request->validate([
             'balance' => ['nullable', 'integer', 'min:-365', 'max:1000'],
@@ -328,12 +328,12 @@ class LeaveController extends Controller
 
     private function authorizeViewing(Request $request): void
     {
-        abort_unless($request->user()->can('hr.view') || $request->user()->can('hr.approve-leave'), 403);
+        abort_unless($request->user()->canAny(['leaves.view', 'leaves.approve']), 403);
     }
 
     private function authorizeDeciding(Request $request, Leave $leave): void
     {
-        abort_unless($request->user()->can('hr.approve-leave'), 403);
+        abort_unless($request->user()->can('leaves.approve'), 403);
         // Not found when the employee is in a branch this person cannot see.
         $employee = Employee::query()->findOrFail($leave->employee_id);
         abort_if($employee->user_id === $request->user()->id, 403, 'Someone else has to decide on your own leave.');
@@ -342,7 +342,7 @@ class LeaveController extends Controller
     private function authorizeRules(Request $request, ScopeResolver $scopeResolver): void
     {
         abort_unless(
-            $request->user()->can('hr.manage') && $scopeResolver->trueAccessibleBranchIds($request->user()) === null,
+            $request->user()->can('leaves.manage') && $scopeResolver->trueAccessibleBranchIds($request->user()) === null,
             403,
             'Only someone with access to all branches can change these rules.'
         );

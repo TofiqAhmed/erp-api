@@ -12,7 +12,7 @@ class HrSettingController extends Controller
 {
     public function show(Request $request): JsonResponse
     {
-        abort_unless($request->user()->can('hr.view'), 403);
+        abort_unless($request->user()->canAny(['employees.view', 'leaves.view']), 403);
 
         return response()->json(['data' => HrSetting::current()]);
     }
@@ -21,7 +21,7 @@ class HrSettingController extends Controller
     {
         // The rules apply to every branch, so a branch-limited user can't change them.
         abort_unless(
-            $request->user()->can('hr.manage') && $scopeResolver->trueAccessibleBranchIds($request->user()) === null,
+            $request->user()->can('leaves.manage') && $scopeResolver->trueAccessibleBranchIds($request->user()) === null,
             403,
             'Only someone with access to all branches can change these rules.'
         );

@@ -32,7 +32,7 @@ class EmployeeController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        abort_unless($request->user()->can('hr.view'), 403);
+        abort_unless($request->user()->can('employees.view'), 403);
 
         $employees = Employee::query()->with(['branch:id,name,code', 'user.roles:id,name'])->orderBy('name')->get();
 
@@ -52,7 +52,7 @@ class EmployeeController extends Controller
      */
     public function nextCode(Request $request): JsonResponse
     {
-        abort_unless($request->user()->can('hr.manage'), 403);
+        abort_unless($request->user()->can('employees.create'), 403);
 
         return response()->json(['data' => ['employee_code' => $this->codes->next()]]);
     }
@@ -62,7 +62,7 @@ class EmployeeController extends Controller
      */
     public function linkableUsers(Request $request, ScopeResolver $scopeResolver): JsonResponse
     {
-        abort_unless($request->user()->can('hr.manage'), 403);
+        abort_unless($request->user()->canAny(['employees.create', 'employees.edit']), 403);
 
         $branchIds = $scopeResolver->accessibleBranchIds($request->user());
         // Deleted employees count too: their account and email stay theirs.
@@ -83,7 +83,7 @@ class EmployeeController extends Controller
 
     public function show(Request $request, Employee $employee): JsonResponse
     {
-        abort_unless($request->user()->can('hr.view'), 403);
+        abort_unless($request->user()->can('employees.view'), 403);
 
         return response()->json(['data' => [
             ...$this->present($employee->load(['branch:id,name,code', 'user.roles:id,name'])),
@@ -173,7 +173,7 @@ class EmployeeController extends Controller
      */
     public function destroy(Request $request, Employee $employee): JsonResponse
     {
-        abort_unless($request->user()->can('hr.manage'), 403);
+        abort_unless($request->user()->can('employees.delete'), 403);
         abort_if($employee->user_id === $request->user()->id, 422, 'You cannot delete your own employee record.');
 
         DB::transaction(function () use ($employee): void {
@@ -189,7 +189,7 @@ class EmployeeController extends Controller
      */
     public function storeLogin(Request $request, Employee $employee): JsonResponse
     {
-        abort_unless($request->user()->can('hr.manage') && $request->user()->can('create', User::class), 403);
+        abort_unless($request->user()->can('employees.edit') && $request->user()->can('create', User::class), 403);
 
         if ($employee->user_id !== null) {
             throw ValidationException::withMessages(['email' => 'This employee already has a login.']);

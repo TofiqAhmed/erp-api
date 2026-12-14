@@ -26,7 +26,7 @@ class EmployeeDocumentController extends Controller
 
     public function store(Request $request, Employee $employee): JsonResponse
     {
-        abort_unless($request->user()->can('hr.manage'), 403);
+        abort_unless($request->user()->canAny(['employees.create', 'employees.edit']), 403);
 
         $data = $request->validate([
             'category' => ['required', Rule::in(EmployeeDocument::CATEGORIES)],
@@ -59,7 +59,7 @@ class EmployeeDocumentController extends Controller
 
     public function download(Request $request, Employee $employee, EmployeeDocument $document): StreamedResponse
     {
-        abort_unless($request->user()->can('hr.view'), 403);
+        abort_unless($request->user()->can('employees.view'), 403);
         abort_unless($document->employee_id === $employee->id, 404);
 
         return response()->streamDownload(
@@ -73,7 +73,7 @@ class EmployeeDocumentController extends Controller
 
     public function destroy(Request $request, Employee $employee, EmployeeDocument $document): JsonResponse
     {
-        abort_unless($request->user()->can('hr.manage'), 403);
+        abort_unless($request->user()->can('employees.edit'), 403);
         abort_unless($document->employee_id === $employee->id, 404);
 
         $this->disk()->delete($document->path);
@@ -84,7 +84,7 @@ class EmployeeDocumentController extends Controller
 
     public function storePhoto(Request $request, Employee $employee): JsonResponse
     {
-        abort_unless($request->user()->can('hr.manage'), 403);
+        abort_unless($request->user()->canAny(['employees.create', 'employees.edit']), 403);
 
         $request->validate(['photo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:10240']]);
 
@@ -100,7 +100,7 @@ class EmployeeDocumentController extends Controller
 
     public function photo(Request $request, Employee $employee): StreamedResponse
     {
-        abort_unless($request->user()->can('hr.view') || $request->user()->can('hr.approve-leave'), 403);
+        abort_unless($request->user()->canAny(['employees.view', 'leaves.view', 'leaves.approve']), 403);
         abort_if($employee->photo_path === null, 404);
 
         return response()->streamDownload(
@@ -115,7 +115,7 @@ class EmployeeDocumentController extends Controller
 
     public function destroyPhoto(Request $request, Employee $employee): JsonResponse
     {
-        abort_unless($request->user()->can('hr.manage'), 403);
+        abort_unless($request->user()->can('employees.edit'), 403);
 
         if ($employee->photo_path !== null) {
             $this->disk()->delete($employee->photo_path);

@@ -16,7 +16,7 @@ class StoreUserRequest extends FormRequest
     {
         // Linking an employee also needs the right to see employees.
         return $this->user()->can('create', User::class)
-            && (! $this->filled('employee_id') || $this->user()->can('hr.view'));
+            && (! $this->filled('employee_id') || $this->user()->can('employees.view'));
     }
 
     /**
