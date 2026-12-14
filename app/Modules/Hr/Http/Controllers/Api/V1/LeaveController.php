@@ -97,7 +97,7 @@ class LeaveController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $this->authorizeViewing($request);
+        $this->authorizeViewing($request, ['leaves.view-requests', 'leaves.approve', 'leaves.record-leave']);
 
         // whereHas keeps to the branches this person can see.
         $leaves = Leave::query()
@@ -125,7 +125,7 @@ class LeaveController extends Controller
      */
     public function show(Request $request, Leave $leave): JsonResponse
     {
-        $this->authorizeViewing($request);
+        $this->authorizeViewing($request, ['leaves.view-requests', 'leaves.approve', 'leaves.record-leave']);
         // Not found when the employee is in a branch this person cannot see.
         $employee = Employee::query()->with('branch:id,name')->findOrFail($leave->employee_id);
         $entitlements = $this->entitlements->for($employee);
@@ -151,7 +151,7 @@ class LeaveController extends Controller
 
     public function balances(Request $request): JsonResponse
     {
-        $this->authorizeViewing($request);
+        $this->authorizeViewing($request, ['leaves.view-balances', 'leaves.edit-balances', 'leaves.record-leave', 'leaves.view-rules', 'leaves.edit-rules']);
 
         $employees = Employee::query()->with(['branch:id,name', 'leaves', 'user.roles:id,name'])->orderBy('name')->get();
 
@@ -226,7 +226,7 @@ class LeaveController extends Controller
     public function attachment(Request $request, Leave $leave): StreamedResponse
     {
         if ($leave->employee_id !== $this->ownEmployee($request)?->id) {
-            $this->authorizeViewing($request);
+            $this->authorizeViewing($request, ['leaves.view-requests', 'leaves.approve', 'leaves.record-leave']);
             Employee::query()->findOrFail($leave->employee_id);
         }
         [$path, $name] = match ($request->query('file')) {
@@ -245,7 +245,7 @@ class LeaveController extends Controller
      */
     public function setBalance(Request $request, Employee $employee): JsonResponse
     {
-        abort_unless($request->user()->can('leaves.manage'), 403);
+        abort_unless($request->user()->can('leaves.edit-balances'), 403);
 
         $data = $request->validate([
             'balance' => ['nullable', 'integer', 'min:-365', 'max:1000'],
@@ -264,7 +264,7 @@ class LeaveController extends Controller
 
     public function policies(Request $request): JsonResponse
     {
-        $this->authorizeViewing($request);
+        $this->authorizeViewing($request, ['leaves.view-rules', 'leaves.edit-rules']);
 
         $names = Employee::query()->pluck('name', 'id');
 
@@ -326,9 +326,12 @@ class LeaveController extends Controller
         }
     }
 
-    private function authorizeViewing(Request $request): void
+    /**
+     * @param  array<int, string>  $permissions  Any one of them is enough.
+     */
+    private function authorizeViewing(Request $request, array $permissions): void
     {
-        abort_unless($request->user()->canAny(['leaves.view', 'leaves.approve']), 403);
+        abort_unless($request->user()->canAny($permissions), 403);
     }
 
     private function authorizeDeciding(Request $request, Leave $leave): void
@@ -342,7 +345,7 @@ class LeaveController extends Controller
     private function authorizeRules(Request $request, ScopeResolver $scopeResolver): void
     {
         abort_unless(
-            $request->user()->can('leaves.manage') && $scopeResolver->trueAccessibleBranchIds($request->user()) === null,
+            $request->user()->can('leaves.edit-rules') && $scopeResolver->trueAccessibleBranchIds($request->user()) === null,
             403,
             'Only someone with access to all branches can change these rules.'
         );

@@ -41,6 +41,13 @@ class RoleController extends Controller
         'Finance Viewer',
     ];
 
+    /**
+     * Split into finer ones; the rows are kept but no longer offered.
+     *
+     * @var list<string>
+     */
+    private const REPLACED_PERMISSIONS = ['leaves.view', 'leaves.manage'];
+
     public function index(Request $request): JsonResponse
     {
         abort_unless($request->user()->can('organization.manage-roles'), 403);
@@ -63,7 +70,7 @@ class RoleController extends Controller
             ->map(fn (Role $role) => [
                 'id' => $role->id,
                 'name' => $role->name,
-                'permissions' => $overrides->get($role->id) ?? $role->permissions->pluck('name')->reject(fn (string $name) => str_starts_with($name, 'hr.'))->values(),
+                'permissions' => $overrides->get($role->id) ?? $role->permissions->pluck('name')->reject(fn (string $name) => str_starts_with($name, 'hr.') || in_array($name, self::REPLACED_PERMISSIONS, true))->values(),
                 'is_custom' => $overrides->has($role->id),
             ]);
 
@@ -100,6 +107,6 @@ class RoleController extends Controller
     {
         abort_unless($request->user()->can('organization.manage-roles'), 403);
 
-        return response()->json(['data' => Permission::query()->where('name', 'not like', 'hr.%')->orderBy('name')->pluck('name')]);
+        return response()->json(['data' => Permission::query()->where('name', 'not like', 'hr.%')->whereNotIn('name', self::REPLACED_PERMISSIONS)->orderBy('name')->pluck('name')]);
     }
 }

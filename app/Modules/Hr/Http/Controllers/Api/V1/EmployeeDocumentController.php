@@ -100,7 +100,7 @@ class EmployeeDocumentController extends Controller
 
     public function photo(Request $request, Employee $employee): StreamedResponse
     {
-        abort_unless($request->user()->canAny(['employees.view', 'leaves.view', 'leaves.approve']), 403);
+        abort_unless($request->user()->canAny(['employees.view', 'leaves.view-requests', 'leaves.view-balances', 'leaves.approve']), 403);
         abort_if($employee->photo_path === null, 404);
 
         return response()->streamDownload(

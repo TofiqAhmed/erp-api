@@ -24,7 +24,7 @@ class RolesAndPermissionsSeeder extends Seeder
         'sales' => ['view', 'import'],
         'quotes' => ['view', 'manage'],
         'employees' => ['view', 'create', 'edit', 'delete'],
-        'leaves' => ['view', 'manage', 'approve'],
+        'leaves' => ['view-requests', 'view-balances', 'view-rules', 'record-leave', 'edit-balances', 'edit-rules', 'approve'],
     ];
 
     /**
@@ -41,7 +41,8 @@ class RolesAndPermissionsSeeder extends Seeder
             'purchase-orders.view', 'purchase-orders.create', 'purchase-orders.manage', 'purchase-orders.approve',
             'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive', 'reports.view',
             'quotes.view', 'quotes.manage', 'employees.view', 'employees.create', 'employees.edit', 'employees.delete',
-            'leaves.view', 'leaves.manage', 'leaves.approve',
+            'leaves.view-requests', 'leaves.view-balances', 'leaves.view-rules',
+            'leaves.record-leave', 'leaves.edit-balances', 'leaves.edit-rules', 'leaves.approve',
         ],
         'Regional Director' => [
             'organization.manage-users', 'suppliers.view', 'products.view',
@@ -103,7 +104,8 @@ class RolesAndPermissionsSeeder extends Seeder
 
         'Human Resource' => [
             'employees.view', 'employees.create', 'employees.edit', 'employees.delete',
-            'leaves.view', 'leaves.manage', 'leaves.approve',
+            'leaves.view-requests', 'leaves.view-balances', 'leaves.view-rules',
+            'leaves.record-leave', 'leaves.edit-balances', 'leaves.edit-rules', 'leaves.approve',
         ],
 
         'Finance Viewer' => [
