@@ -9,12 +9,15 @@ use App\Modules\Hr\Models\Employee;
 use App\Modules\Hr\Models\Leave;
 use App\Modules\Hr\Models\LeavePolicy;
 use App\Modules\Hr\Services\Entitlements;
+use App\Modules\Hr\Services\LeaveNotifications;
 use App\Modules\Hr\Services\LeaveService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -26,6 +29,7 @@ class LeaveController extends Controller
     public function __construct(
         private readonly LeaveService $leaves,
         private readonly Entitlements $entitlements,
+        private readonly LeaveNotifications $notifications,
     ) {}
 
     /**
@@ -48,24 +52,47 @@ class LeaveController extends Controller
         $employee = $this->ownEmployee($request);
         abort_if($employee === null, 403, 'Your login is not linked to an employee record. Ask HR to link it.');
 
-        $rules = LeaveService::rules();
+        // Air tickets are decided by whoever approves, not asked for here.
+        $rules = Arr::except(LeaveService::rules(), ['ticket_type', 'ticket_attachment', ...LeaveService::TICKET_DETAILS]);
         // Only sickness and emergencies can be reported after they started.
-        if (! in_array($request->input('type'), ['sick', 'emergency', 'bereavement'], true)) {
+        if (! in_array($request->input('type'), ['sick', 'emergency'], true)) {
             $rules['start_date'][] = 'after_or_equal:today';
         }
-        $this->leaves->create($employee, $request->validate($rules), 'pending', $request->user());
+        $leave = $this->leaves->create($employee, $request->validate($rules), 'pending', $request->user());
+        $this->notifications->requested($leave);
 
         return response()->json(['message' => 'Leave request sent.'], 201);
+    }
+
+    /**
+     * Changes to one's own request, until it is decided on.
+     */
+    public function edit(Request $request, Leave $leave): JsonResponse
+    {
+        abort_unless($leave->employee_id === $this->ownEmployee($request)?->id, 404);
+        abort_unless($leave->status === 'pending', 422, 'Only a pending request can be changed.');
+
+        $rules = Arr::except(LeaveService::rules(), ['ticket_type', 'ticket_attachment', ...LeaveService::TICKET_DETAILS]);
+        // A first day that has passed while waiting may stay, but not be newly chosen.
+        if (! in_array($request->input('type'), ['sick', 'emergency'], true)
+            && $request->input('start_date') !== $leave->start_date->format('Y-m-d')) {
+            $rules['start_date'][] = 'after_or_equal:today';
+        }
+        $this->leaves->update($leave, $request->validate($rules));
+        $this->notifications->changed($leave);
+
+        return response()->json(['message' => 'Request updated.']);
     }
 
     public function withdraw(Request $request, Leave $leave): JsonResponse
     {
         abort_unless($leave->employee_id === $this->ownEmployee($request)?->id, 404);
-        abort_unless($leave->status === 'pending', 422, 'Only a pending request can be withdrawn. Ask HR to cancel an approved leave.');
+        abort_unless($leave->status === 'pending', 422, 'Only a pending request can be cancelled. Ask HR to cancel an approved leave.');
 
-        $this->leaves->cancel($leave, $request->user(), 'Withdrawn by the employee.');
+        $this->leaves->cancel($leave, $request->user(), 'Cancelled by the employee.');
+        $this->notifications->withdrawn($leave);
 
-        return response()->json(['message' => 'Request withdrawn.']);
+        return response()->json(['message' => 'Request cancelled.']);
     }
 
     public function index(Request $request): JsonResponse
@@ -92,6 +119,36 @@ class LeaveController extends Controller
         ])]);
     }
 
+    /**
+     * One request with what is needed to decide on it: who is asking and what
+     * it does to their balance.
+     */
+    public function show(Request $request, Leave $leave): JsonResponse
+    {
+        $this->authorizeViewing($request);
+        // Not found when the employee is in a branch this person cannot see.
+        $employee = Employee::query()->with('branch:id,name')->findOrFail($leave->employee_id);
+        $entitlements = $this->entitlements->for($employee);
+
+        $comesOffBalance = in_array($leave->type, Leave::FROM_BALANCE, true)
+            && in_array($leave->status, Leave::OPEN_STATUSES, true)
+            && ($employee->leave_opening_date === null || $leave->start_date->greaterThanOrEqualTo($employee->leave_opening_date));
+
+        return response()->json(['data' => [
+            'leave' => $this->present($leave->load('decidedBy:id,name')),
+            'employee' => [
+                ...$employee->only(['id', 'name', 'employee_code', 'job_title', 'department', 'nationality', 'phone', 'email', 'iqama_number']),
+                'branch' => $employee->branch?->name,
+                'has_photo' => $employee->photo_path !== null,
+                'joining_date' => $employee->joining_date->format('Y-m-d'),
+                'iqama_expiry_date' => $employee->iqama_expiry_date?->format('Y-m-d'),
+                'service_years' => $entitlements['service_years'],
+            ],
+            'balance' => $entitlements['leave'],
+            'from_balance_days' => $comesOffBalance ? $leave->paid_days : 0,
+        ]]);
+    }
+
     public function balances(Request $request): JsonResponse
     {
         $this->authorizeViewing($request);
@@ -108,7 +165,8 @@ class LeaveController extends Controller
                     ...$employee->only(['id', 'name', 'employee_code', 'job_title', 'gender']),
                     'branch' => $employee->branch?->name,
                     'on_leave_until' => $away?->end_date->format('Y-m-d'),
-                    'leave' => $this->entitlements->for($employee)['leave'],
+                    ...Arr::only($entitlements = $this->entitlements->for($employee), ['working_days']),
+                    'leave' => $entitlements['leave'],
                 ];
             })->values()]);
     }
@@ -116,13 +174,17 @@ class LeaveController extends Controller
     public function approve(Request $request, Leave $leave): JsonResponse
     {
         $this->authorizeDeciding($request, $leave);
+        $this->requireUnchanged($request, $leave);
         $data = $request->validate([
             'paid_days' => ['nullable', 'integer', 'min:0'],
             'decision_note' => ['nullable', 'string', 'max:500'],
+            ...Arr::only(LeaveService::rules(), ['ticket_type', 'ticket_attachment', ...LeaveService::TICKET_DETAILS]),
+            'visa_attachment' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp,doc,docx', 'max:10240'],
         ]);
 
         $paid = isset($data['paid_days']) ? (int) $data['paid_days'] : null;
-        $this->leaves->approve($leave, $request->user(), $paid, $data['decision_note'] ?? null);
+        $this->leaves->approve($leave, $request->user(), $paid, $data['decision_note'] ?? null, $data['ticket_type'] ?? null, $data['ticket_attachment'] ?? null, $data['visa_attachment'] ?? null, Arr::only($data, LeaveService::TICKET_DETAILS));
+        $this->notifications->approved($leave);
 
         return response()->json(['message' => 'Leave approved.']);
     }
@@ -130,9 +192,11 @@ class LeaveController extends Controller
     public function reject(Request $request, Leave $leave): JsonResponse
     {
         $this->authorizeDeciding($request, $leave);
+        $this->requireUnchanged($request, $leave);
         $data = $request->validate(['decision_note' => ['required', 'string', 'max:500']]);
 
         $this->leaves->reject($leave, $request->user(), $data['decision_note']);
+        $this->notifications->rejected($leave);
 
         return response()->json(['message' => 'Leave rejected.']);
     }
@@ -143,6 +207,7 @@ class LeaveController extends Controller
         $data = $request->validate(['decision_note' => ['nullable', 'string', 'max:500']]);
 
         $this->leaves->cancel($leave, $request->user(), $data['decision_note'] ?? null);
+        $this->notifications->cancelled($leave);
 
         return response()->json(['message' => 'Leave cancelled.']);
     }
@@ -153,6 +218,7 @@ class LeaveController extends Controller
         $data = $request->validate(['end_date' => ['required', 'date']]);
 
         $this->leaves->shorten($leave, Carbon::parse($data['end_date'])->startOfDay());
+        $this->notifications->shortened($leave);
 
         return response()->json(['message' => 'Return date saved.']);
     }
@@ -163,9 +229,14 @@ class LeaveController extends Controller
             $this->authorizeViewing($request);
             Employee::query()->findOrFail($leave->employee_id);
         }
-        abort_if($leave->attachment_path === null, 404);
+        [$path, $name] = match ($request->query('file')) {
+            'ticket' => [$leave->ticket_attachment_path, $leave->ticket_attachment_name],
+            'visa' => [$leave->visa_attachment_path, $leave->visa_attachment_name],
+            default => [$leave->attachment_path, $leave->attachment_name],
+        };
+        abort_if($path === null, 404);
 
-        return Storage::disk('local')->download($leave->attachment_path, $leave->attachment_name);
+        return Storage::disk('local')->download($path, $name);
     }
 
     /**
@@ -186,6 +257,7 @@ class LeaveController extends Controller
             'leave_opening_balance' => $balance,
             'leave_opening_date' => $balance === null ? null : $data['as_of'],
         ])->save();
+        $this->notifications->balanceChanged($employee);
 
         return response()->json(['message' => 'Balance saved.']);
     }
@@ -239,6 +311,21 @@ class LeaveController extends Controller
         return Employee::query()->withoutGlobalScope(OrgScope::class)->where('user_id', $request->user()->id)->first();
     }
 
+    /**
+     * The employee may edit a pending request while it is open in front of the
+     * person deciding, who sends what they saw as "type|first day|last day".
+     */
+    private function requireUnchanged(Request $request, Leave $leave): void
+    {
+        $now = implode('|', [$leave->type, $leave->start_date->format('Y-m-d'), $leave->end_date->format('Y-m-d')]);
+
+        if ($request->filled('seen') && $request->input('seen') !== $now) {
+            throw ValidationException::withMessages([
+                'status' => 'The employee has changed this request. Close this and open it again.',
+            ]);
+        }
+    }
+
     private function authorizeViewing(Request $request): void
     {
         abort_unless($request->user()->can('hr.view') || $request->user()->can('hr.approve-leave'), 403);
@@ -255,7 +342,7 @@ class LeaveController extends Controller
     private function authorizeRules(Request $request, ScopeResolver $scopeResolver): void
     {
         abort_unless(
-            $request->user()->can('hr.manage') && $scopeResolver->accessibleBranchIds($request->user()) === null,
+            $request->user()->can('hr.manage') && $scopeResolver->trueAccessibleBranchIds($request->user()) === null,
             403,
             'Only someone with access to all branches can change these rules.'
         );
@@ -267,7 +354,8 @@ class LeaveController extends Controller
     private function present(Leave $leave): array
     {
         return [
-            ...$leave->only(['id', 'type', 'status', 'days', 'paid_days', 'unpaid_days', 'note', 'decision_note', 'attachment_name']),
+            ...$leave->only(['id', 'type', 'status', 'days', 'paid_days', 'unpaid_days', 'note', 'decision_note', 'attachment_name', 'ticket_type', 'ticket_destination', 'ticket_amount', 'ticket_note', 'ticket_attachment_name', 'visa_attachment_name']),
+            'ticket_issued_date' => $leave->ticket_issued_date?->format('Y-m-d'),
             'start_date' => $leave->start_date->format('Y-m-d'),
             'end_date' => $leave->end_date->format('Y-m-d'),
             'decided_by' => $leave->decidedBy?->name,

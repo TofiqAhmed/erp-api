@@ -12,7 +12,7 @@ class ImportDailySaleRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return $this->user()->can('inventory.receive');
+        return $this->user()->canAny(['inventory.receive', 'sales.import']);
     }
 
     /**

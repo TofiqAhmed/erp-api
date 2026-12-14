@@ -44,7 +44,7 @@ class DataEntryDashboardController extends Controller
     public function __invoke(Request $request): JsonResponse
     {
         $user = $request->user();
-        abort_unless($user->can('inventory.view'), 403);
+        abort_unless($user->canAny(['inventory.view', 'sales.view']), 403);
 
         $today = today();
         $yesterday = $today->copy()->subDay();

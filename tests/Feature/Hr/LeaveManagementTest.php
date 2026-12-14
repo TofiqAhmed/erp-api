@@ -4,6 +4,7 @@ namespace Tests\Feature\Hr;
 
 use App\Models\User;
 use App\Modules\Access\Models\OrgScopeAssignment;
+use App\Modules\Access\Services\ActiveCompanyContext;
 use App\Modules\Hr\Models\Employee;
 use App\Modules\Hr\Models\Leave;
 use App\Modules\Organization\Models\Branch;
@@ -53,7 +54,7 @@ class LeaveManagementTest extends TestCase
     {
         return Employee::create([
             'branch_id' => $this->branch->id, 'employee_code' => 'E-1', 'name' => 'Ali', 'job_title' => 'Chef',
-            'is_saudi' => false, 'joining_date' => '2025-01-01', 'status' => 'active', 'basic_salary' => 3000,
+            'is_saudi' => false, 'joining_date' => '2025-01-01', 'status' => 'active',
             ...$overrides,
         ]);
     }
@@ -102,17 +103,12 @@ class LeaveManagementTest extends TestCase
         $this->assertSame(21, $this->balance()['balance']);
     }
 
-    public function test_days_beyond_the_paid_balance_are_unpaid_up_to_the_yearly_total(): void
+    public function test_days_beyond_the_paid_balance_put_it_in_minus(): void
     {
-        // 30 a year: 21 paid and 9 unpaid.
-        Sanctum::actingAs($this->worker);
-        $this->postJson('/api/v1/hr/my-leave', ['start_date' => '2026-07-01', 'end_date' => '2026-07-31'])
-            ->assertJsonValidationErrors(['end_date']);
-
         $this->ask('2026-07-01', '2026-07-25');
 
-        $this->assertDatabaseHas('hr_leaves', ['days' => 25, 'paid_days' => 21, 'unpaid_days' => 4]);
-        $this->assertSame(5, $this->balance()['unpaid_available']);
+        $this->assertDatabaseHas('hr_leaves', ['days' => 25, 'paid_days' => 25, 'unpaid_days' => 0]);
+        $this->assertSame(-4, $this->balance()['available']);
     }
 
     public function test_the_paid_days_follow_the_designation_and_then_the_person(): void
@@ -142,6 +138,111 @@ class LeaveManagementTest extends TestCase
             'leave_days' => 21, 'senior_leave_days' => 30, 'senior_after_years' => 5, 'ticket_every_years' => 1, 'max_carry_forward' => 5,
         ])->assertOk();
         $this->assertSame(26, $this->balance()['balance']);
+    }
+
+    public function test_someone_with_global_access_can_save_the_rules_while_viewing_one_company(): void
+    {
+        $this->app->make(ActiveCompanyContext::class)->set($this->branch->company_id, [$this->branch->id]);
+        Sanctum::actingAs($this->hr);
+
+        $this->putJson('/api/v1/hr/settings', [
+            'leave_days' => 21, 'senior_leave_days' => 30, 'senior_after_years' => 5, 'ticket_every_years' => 1, 'leave_allotment' => 'as_earned',
+        ])->assertOk()->assertJsonPath('data.leave_allotment', 'as_earned');
+    }
+
+    public function test_an_old_employee_continues_from_the_balance_entered_for_them(): void
+    {
+        Sanctum::actingAs($this->hr);
+        $this->putJson('/api/v1/hr/settings', [
+            'leave_days' => 21, 'senior_leave_days' => 30, 'senior_after_years' => 5, 'ticket_every_years' => 1, 'leave_allotment' => 'as_earned',
+        ])->assertOk();
+        $old = $this->makeEmployee(['employee_code' => 'E-OLD', 'joining_date' => '2016-01-01']);
+
+        // Ten years of service: what they took in the past is already inside the 40 days they have left.
+        $this->putJson("/api/v1/hr/employees/{$old->id}/leave-balance", ['balance' => 40, 'as_of' => '2026-01-01'])->assertOk();
+
+        // 165 days since 1 Jan at 30 days a year = 13 more days earned.
+        $this->getJson("/api/v1/hr/employees/{$old->id}")->assertJsonPath('data.leave.balance', 53);
+
+        $this->postJson("/api/v1/hr/employees/{$old->id}/leaves", ['type' => 'annual', 'start_date' => '2026-06-01', 'end_date' => '2026-06-05'])->assertCreated();
+        $this->getJson("/api/v1/hr/employees/{$old->id}")->assertJsonPath('data.leave.balance', 48);
+    }
+
+    public function test_an_employee_can_ask_for_more_days_than_the_balance_and_hr_arranges_them(): void
+    {
+        // 21 paid days are available; ask for 40 days, more than the paid and unpaid days together.
+        $id = $this->ask('2026-07-01', '2026-08-09');
+
+        $leave = Leave::query()->findOrFail($id);
+        $this->assertSame('pending', $leave->status);
+        $this->assertSame(40, $leave->days);
+        $this->assertSame(40, $leave->paid_days);
+        $this->assertSame(0, $leave->unpaid_days);
+
+        Sanctum::actingAs($this->hr);
+        $this->getJson("/api/v1/hr/leaves/{$id}")->assertOk()
+            ->assertJsonPath('data.employee.name', 'Ali')
+            ->assertJsonPath('data.balance.balance', 21)
+            ->assertJsonPath('data.from_balance_days', 40);
+
+        // Approving all of it leaves the balance in minus.
+        $this->postJson("/api/v1/hr/leaves/{$id}/approve")->assertOk();
+        $this->assertSame(-19, $this->balance()['balance']);
+
+        Sanctum::actingAs($this->worker);
+        $this->getJson("/api/v1/hr/leaves/{$id}")->assertForbidden();
+    }
+
+    public function test_hr_can_make_the_days_beyond_the_balance_unpaid(): void
+    {
+        $id = $this->ask('2026-07-01', '2026-08-09');
+
+        Sanctum::actingAs($this->hr);
+        $this->postJson("/api/v1/hr/leaves/{$id}/approve", ['paid_days' => 10])->assertOk();
+        $this->assertSame(11, $this->balance()['available']);
+    }
+
+    public function test_the_air_ticket_is_decided_by_whoever_approves_the_leave(): void
+    {
+        Storage::fake('local');
+        Sanctum::actingAs($this->worker);
+        // An employee cannot put a ticket on their own request.
+        $this->postJson('/api/v1/hr/my-leave', [
+            'type' => 'annual', 'start_date' => '2026-07-01', 'end_date' => '2026-07-10', 'ticket_type' => 'full',
+        ])->assertCreated();
+        $leave = Leave::query()->firstOrFail();
+        $this->assertNull($leave->ticket_type);
+
+        Sanctum::actingAs($this->hr);
+        $this->post("/api/v1/hr/leaves/{$leave->id}/approve", [
+            'ticket_type' => 'partial',
+            'ticket_attachment' => UploadedFile::fake()->create('quote.pdf', 20, 'application/pdf'),
+            'visa_attachment' => UploadedFile::fake()->create('visa.pdf', 20, 'application/pdf'),
+        ], ['Accept' => 'application/json'])->assertOk();
+        $this->get("/api/v1/hr/leaves/{$leave->id}/attachment?file=visa")->assertOk();
+        $this->getJson("/api/v1/hr/leaves/{$leave->id}")->assertJsonPath('data.leave.ticket_type', 'partial');
+        $this->get("/api/v1/hr/leaves/{$leave->id}/attachment?file=ticket")->assertOk();
+    }
+
+    public function test_an_employee_can_change_a_request_only_while_it_is_pending(): void
+    {
+        $id = $this->ask('2026-07-01', '2026-07-10');
+        $change = ['type' => 'casual', 'start_date' => '2026-07-05', 'end_date' => '2026-07-07', 'note' => 'Shorter'];
+
+        $this->postJson("/api/v1/hr/my-leave/{$id}", $change)->assertOk();
+        $this->assertDatabaseHas('hr_leaves', ['id' => $id, 'type' => 'casual', 'days' => 3, 'paid_days' => 3, 'note' => 'Shorter']);
+
+        // Someone else cannot change it.
+        Sanctum::actingAs($this->hr);
+        $this->postJson("/api/v1/hr/my-leave/{$id}", $change)->assertNotFound();
+
+        // HR was looking at the request as it was before the change.
+        $this->postJson("/api/v1/hr/leaves/{$id}/approve", ['seen' => 'annual|2026-07-01|2026-07-10'])
+            ->assertJsonValidationErrors(['status']);
+        $this->postJson("/api/v1/hr/leaves/{$id}/approve", ['seen' => 'casual|2026-07-05|2026-07-07'])->assertOk();
+
+        Sanctum::actingAs($this->worker);
+        $this->postJson("/api/v1/hr/my-leave/{$id}", $change)->assertStatus(422);
     }
 
     public function test_sick_leave_keeps_the_balance_and_its_certificate_is_kept_private(): void
@@ -175,20 +276,5 @@ class LeaveManagementTest extends TestCase
         $this->postJson("/api/v1/hr/leaves/{$id}/reject")->assertJsonValidationErrors(['decision_note']);
         $this->postJson("/api/v1/hr/leaves/{$id}/reject", ['decision_note' => 'Busy week'])->assertOk();
         $this->assertSame(21, $this->balance()['available']);
-    }
-
-    public function test_unpaid_leave_is_deducted_from_that_months_payroll(): void
-    {
-        Sanctum::actingAs($this->hr);
-        // Starts in June and runs into July: only June's three days come off June.
-        $this->postJson("/api/v1/hr/employees/{$this->employee->id}/leaves", ['type' => 'unpaid', 'start_date' => '2026-06-28', 'end_date' => '2026-07-02'])
-            ->assertCreated();
-
-        $run = $this->postJson('/api/v1/hr/payroll', ['month' => '2026-06', 'branch_id' => $this->branch->id])->assertCreated()->json('data.id');
-
-        $this->getJson("/api/v1/hr/payroll/{$run}")
-            ->assertJsonPath('data.items.0.deduction', 300)
-            ->assertJsonPath('data.items.0.deduction_note', 'Unpaid leave: 3 day(s)')
-            ->assertJsonPath('data.items.0.net', 2700);
     }
 }

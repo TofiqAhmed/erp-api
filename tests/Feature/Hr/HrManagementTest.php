@@ -10,6 +10,7 @@ use App\Modules\Organization\Models\Company;
 use App\Modules\Organization\Models\Country;
 use App\Modules\Organization\Models\Region;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -49,7 +50,7 @@ class HrManagementTest extends TestCase
     {
         return [
             'branch_id' => $this->jeddah->id, 'employee_code' => 'E-1', 'name' => 'Ali', 'is_saudi' => false,
-            'joining_date' => '2020-01-01', 'basic_salary' => 5000, 'housing_allowance' => 1000,
+            'joining_date' => '2020-01-01',
             ...$overrides,
         ];
     }
@@ -62,7 +63,7 @@ class HrManagementTest extends TestCase
         return $this->postJson('/api/v1/hr/employees', $this->payload($overrides))->assertCreated()->json('data.id');
     }
 
-    public function test_leave_and_tickets_follow_length_of_service_and_nationality(): void
+    public function test_leave_follows_length_of_service(): void
     {
         $this->actingAsHr();
         $expat = $this->employee();
@@ -72,18 +73,16 @@ class HrManagementTest extends TestCase
         // Six completed years: five at 21 days and the sixth at 30.
         $this->getJson("/api/v1/hr/employees/{$expat}")
             ->assertJsonPath('data.service_years', 6)
-            ->assertJsonPath('data.leave.allotted', 135)
-            ->assertJsonPath('data.ticket.available', 6)
-            ->assertJsonPath('data.total_salary', 6000);
-        $this->getJson("/api/v1/hr/employees/{$saudi}")->assertJsonPath('data.ticket.eligible', false);
-        $this->getJson("/api/v1/hr/employees/{$new}")
-            ->assertJsonPath('data.leave.allotted', 0)
-            ->assertJsonPath('data.ticket.eligible', false);
+            ->assertJsonPath('data.leave.allotted', 135);
+        $this->getJson("/api/v1/hr/employees/{$new}")->assertJsonPath('data.leave.allotted', 0);
 
-        $this->postJson("/api/v1/hr/employees/{$saudi}/air-tickets", ['issued_date' => '2026-06-01'])
-            ->assertJsonValidationErrors(['issued_date']);
+        // A ticket given outside a leave request needs no eligibility.
+        $this->postJson("/api/v1/hr/employees/{$saudi}/air-tickets", ['issued_date' => '2026-06-01'])->assertCreated();
+
+        // Leave taken before any is earned leaves the balance in minus.
         $this->postJson("/api/v1/hr/employees/{$new}/leaves", ['start_date' => '2026-07-01', 'end_date' => '2026-07-10'])
-            ->assertJsonValidationErrors(['end_date']);
+            ->assertCreated();
+        $this->getJson("/api/v1/hr/employees/{$new}")->assertJsonPath('data.leave.balance', -10);
     }
 
     public function test_contact_number_country_and_city_are_saved_and_validated(): void
@@ -146,15 +145,33 @@ class HrManagementTest extends TestCase
             ->assertJsonValidationErrors(['email' => 'This email belongs to a deleted employee.']);
     }
 
-    public function test_an_employee_on_an_unpaid_payroll_cannot_be_deleted(): void
+    public function test_working_days_and_the_leave_earned_for_them_are_shown(): void
     {
+        $this->travelTo(Carbon::parse('2026-07-01'));
         $this->actingAsHr();
-        $id = $this->employee();
-        $this->postJson('/api/v1/hr/payroll', ['month' => '2026-06', 'branch_id' => $this->jeddah->id])->assertCreated();
+        $id = $this->employee(['joining_date' => '2025-07-01']);
 
-        $this->deleteJson("/api/v1/hr/employees/{$id}")->assertUnprocessable();
+        $this->getJson("/api/v1/hr/employees/{$id}")
+            ->assertJsonPath('data.working_days', 365)
+            ->assertJsonPath('data.leave.earned_so_far', 21);
+    }
 
-        $this->assertNotSoftDeleted('hr_employees', ['id' => $id]);
+    public function test_leave_can_be_earned_day_by_day_from_the_joining_date(): void
+    {
+        $this->travelTo(Carbon::parse('2026-12-12'));
+        $this->actingAsHr();
+        $this->putJson('/api/v1/hr/settings', [
+            'leave_days' => 21, 'senior_leave_days' => 30, 'senior_after_years' => 5, 'ticket_every_years' => 1,
+            'total_leave_days' => 30, 'leave_allotment' => 'as_earned',
+        ])->assertOk();
+        // Joined 15 Nov: 27 working days, 21 days a year -> 1.55 earned, 1 can be taken.
+        $id = $this->employee(['joining_date' => '2026-11-15']);
+
+        $this->getJson("/api/v1/hr/employees/{$id}")
+            ->assertJsonPath('data.working_days', 27)
+            ->assertJsonPath('data.leave.earned_so_far', 1.6)
+            ->assertJsonPath('data.leave.balance', 1)
+            ->assertJsonPath('data.leave.eligible', true);
     }
 
     public function test_only_a_saudi_keeps_a_national_id(): void
@@ -172,7 +189,7 @@ class HrManagementTest extends TestCase
             ->assertJsonPath('data.national_id_expiry_date', null);
     }
 
-    public function test_leave_reduces_the_balance_and_cannot_overlap_or_exceed_it(): void
+    public function test_leave_reduces_the_balance_and_cannot_overlap_and_can_go_into_minus(): void
     {
         $this->actingAsHr();
         $id = $this->employee(['joining_date' => '2025-01-01']);
@@ -181,25 +198,8 @@ class HrManagementTest extends TestCase
         $this->postJson($url, ['start_date' => '2026-07-01', 'end_date' => '2026-07-10'])->assertCreated();
         $this->getJson("/api/v1/hr/employees/{$id}")->assertJsonPath('data.leave.balance', 11);
         $this->postJson($url, ['start_date' => '2026-07-10', 'end_date' => '2026-07-11'])->assertJsonValidationErrors(['start_date']);
-        $this->postJson($url, ['start_date' => '2026-08-01', 'end_date' => '2026-08-21'])->assertJsonValidationErrors(['end_date']);
-    }
-
-    public function test_an_increment_changes_the_salary_but_a_bonus_does_not(): void
-    {
-        $this->actingAsHr();
-        $id = $this->employee();
-        $url = "/api/v1/hr/employees/{$id}/salary-adjustments";
-
-        $this->postJson($url, ['type' => 'increment', 'amount' => 500, 'effective_date' => '2026-06-01'])->assertCreated();
-        $this->postJson($url, ['type' => 'bonus', 'amount' => 900, 'effective_date' => '2026-12-01'])->assertCreated();
-        $this->postJson($url, ['type' => 'increment', 'amount' => 1, 'effective_date' => '2026-12-01'])->assertJsonValidationErrors(['effective_date']);
-        $this->assertSame(5500.0, Employee::findOrFail($id)->basic_salary);
-
-        $this->putJson("/api/v1/hr/employees/{$id}", $this->payload(['basic_salary' => 7000]))->assertJsonValidationErrors(['basic_salary']);
-
-        $increment = Employee::findOrFail($id)->salaryAdjustments()->where('type', 'increment')->value('id');
-        $this->deleteJson("{$url}/{$increment}")->assertNoContent();
-        $this->assertSame(5000.0, Employee::findOrFail($id)->basic_salary);
+        $this->postJson($url, ['start_date' => '2026-08-01', 'end_date' => '2026-08-21'])->assertCreated();
+        $this->getJson("/api/v1/hr/employees/{$id}")->assertJsonPath('data.leave.balance', -10);
     }
 
     public function test_hr_is_limited_to_its_branches_and_others_are_refused(): void

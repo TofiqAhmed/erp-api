@@ -41,7 +41,6 @@ class Employee extends Model
 
     protected $fillable = [
         'branch_id', 'user_id', 'employee_code', 'name', 'email', 'phone', 'country', 'city', 'address', 'job_title', 'photo_path', 'is_saudi', 'iqama_number', 'iqama_expiry_date', 'passport_number', 'passport_expiry_date', 'joining_date', 'end_date', 'status',
-        'basic_salary', 'housing_allowance', 'transport_allowance', 'other_allowance',
         'leave_taken_before', 'tickets_used_before',
         'department', 'gender', 'date_of_birth', 'nationality', 'contract_type', 'contract_end_date', 'probation_end_date',
         'health_card_number', 'health_card_expiry_date', 'bank_name', 'bank_account_title', 'bank_account_number', 'iban', 'bank_branch_code',
@@ -84,14 +83,6 @@ class Employee extends Model
     }
 
     /**
-     * @return HasMany<SalaryAdjustment, $this>
-     */
-    public function salaryAdjustments(): HasMany
-    {
-        return $this->hasMany(SalaryAdjustment::class);
-    }
-
-    /**
      * @return HasMany<Leave, $this>
      */
     public function leaves(): HasMany
@@ -125,10 +116,6 @@ class Employee extends Model
             'joining_date' => 'date:Y-m-d',
             'end_date' => 'date:Y-m-d',
             'passport_expiry_date' => 'date:Y-m-d',
-            'basic_salary' => 'float',
-            'housing_allowance' => 'float',
-            'transport_allowance' => 'float',
-            'other_allowance' => 'float',
             'leave_taken_before' => 'integer',
             'leave_opening_balance' => 'integer',
             'leave_opening_date' => 'date:Y-m-d',

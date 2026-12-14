@@ -10,16 +10,16 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
 /**
- * Who is eligible for annual leave and air tickets, and how much is left.
+ * Who is eligible for annual leave, and how much is left.
  *
  * Every year of service brings a number of leave days, part of them paid and
  * the rest unpaid. Unused paid days carry over (up to a limit, if one is set).
- * Air tickets are for non-Saudi employees only.
+ * Air tickets are asked for with each leave request.
  */
 class Entitlements
 {
     /**
-     * @return array{service_years: int, leave: array<string, mixed>, ticket: array<string, mixed>}
+     * @return array{service_years: int, working_days: int, leave: array<string, mixed>}
      */
     public function for(Employee $employee): array
     {
@@ -27,28 +27,10 @@ class Entitlements
         $hasLeft = $this->hasLeft($employee);
         $years = max(0, (int) $employee->joining_date->diffInYears($hasLeft ? $employee->end_date : today()));
 
-        $ticketsEarned = $employee->is_saudi ? 0 : intdiv($years, $rules->ticket_every_years);
-        $ticketsUsed = $employee->tickets_used_before + $employee->airTickets()->count();
-        $ticketsAvailable = max(0, $ticketsEarned - $ticketsUsed);
-
-        $ticketReason = match (true) {
-            $hasLeft => 'Employment has ended.',
-            $employee->is_saudi => 'Air tickets are for non-Saudi employees only.',
-            $ticketsEarned === 0 => 'Eligible after '.$rules->ticket_every_years.' year(s) of service.',
-            $ticketsAvailable === 0 => 'All earned tickets have been issued.',
-            default => null,
-        };
-
         return [
             'service_years' => $years,
+            'working_days' => $this->workingDays($employee),
             'leave' => $this->leave($employee, $rules),
-            'ticket' => [
-                'eligible' => $ticketReason === null,
-                'reason' => $ticketReason,
-                'earned' => $ticketsEarned,
-                'used' => $ticketsUsed,
-                'available' => $ticketsAvailable,
-            ],
         ];
     }
 
@@ -91,9 +73,10 @@ class Entitlements
         $openingDate = $employee->leave_opening_balance === null ? null : $employee->leave_opening_date;
         $atStart = $rules->leave_allotment === 'at_start';
 
+        $asEarned = $rules->leave_allotment === 'as_earned';
         $events = [];
         $allotted = $openingDate === null ? 0 : $employee->leave_opening_balance;
-        for ($year = 1; ; $year++) {
+        for ($year = 1; ! $asEarned; $year++) {
             $date = $employee->joining_date->copy()->addYearsNoOverflow($atStart ? $year - 1 : $year);
             if ($date->greaterThan($until)) {
                 break;
@@ -129,6 +112,12 @@ class Entitlements
             $balance += $days;
         }
 
+        if ($asEarned) {
+            $since = $openingDate ?? $employee->joining_date;
+            $allotted = (int) floor($this->earnedBetween($employee, $rules, $override, $since, $until)) + ($openingDate === null ? 0 : $employee->leave_opening_balance);
+            $balance = $allotted - $before - (int) $approved->sum('paid_days');
+        }
+
         $taken = $before + (int) $approved->sum('paid_days');
         $pending = (int) $counted->where('status', 'pending')->sum('paid_days');
         $currentYear = max(1, (int) $employee->joining_date->diffInYears($until) + 1);
@@ -137,7 +126,7 @@ class Entitlements
 
         $reason = match (true) {
             $hasLeft => 'Employment has ended.',
-            ! $atStart && $openingDate === null && $firstAllotment->isFuture() => 'Paid leave is available after one year of service, on '.$firstAllotment->format('Y-m-d').'. Until then leave is unpaid.',
+            ! $atStart && ! $asEarned && $openingDate === null && $firstAllotment->isFuture() => 'Paid leave is available after one year of service, on '.$firstAllotment->format('Y-m-d').'. Until then leave is unpaid.',
             default => null,
         };
 
@@ -145,11 +134,12 @@ class Entitlements
             'eligible' => ! $hasLeft,
             'reason' => $reason,
             'allotted' => $allotted,
+            'earned_so_far' => round($this->earnedBetween($employee, $rules, $override, $employee->joining_date, $until), 1),
             'taken' => $taken,
             'lapsed' => max(0, $allotted - $taken - $balance),
             'balance' => $balance,
             'pending' => $pending,
-            'available' => max(0, $balance - $pending),
+            'available' => $balance - $pending,
             'total_per_year' => $rules->total_leave_days,
             'paid_per_year' => $paidPerYear,
             'unpaid_per_year' => $rules->total_leave_days - $paidPerYear,
@@ -157,6 +147,41 @@ class Entitlements
             'opening_balance' => $employee->leave_opening_balance,
             'opening_date' => $openingDate?->format('Y-m-d'),
         ];
+    }
+
+    /**
+     * Days from joining to today (or to the last day, once they have left).
+     */
+    private function workingDays(Employee $employee): int
+    {
+        $until = $this->hasLeft($employee) ? ($employee->end_date ?? today()) : today();
+
+        return $until->lessThan($employee->joining_date) ? 0 : (int) $employee->joining_date->diffInDays($until);
+    }
+
+    /**
+     * Paid leave earned day by day: a year's paid days spread over its length.
+     */
+    private function earnedBetween(Employee $employee, HrSetting $rules, ?int $override, Carbon $from, Carbon $until): float
+    {
+        $end = $until->copy()->startOfDay();
+        $earned = 0.0;
+
+        for ($year = 1; ; $year++) {
+            $start = $employee->joining_date->copy()->addYearsNoOverflow($year - 1)->startOfDay();
+            if ($start->greaterThanOrEqualTo($end)) {
+                break;
+            }
+            $yearEnd = $employee->joining_date->copy()->addYearsNoOverflow($year)->startOfDay();
+            $length = max(1, (int) $start->diffInDays($yearEnd));
+            $segmentStart = $start->greaterThan($from) ? $start : $from->copy()->startOfDay();
+            $segmentEnd = $yearEnd->lessThan($end) ? $yearEnd : $end;
+            if ($segmentEnd->greaterThan($segmentStart)) {
+                $earned += $this->paidDaysFor($employee, $year, $rules, $override) * (int) $segmentStart->diffInDays($segmentEnd) / $length;
+            }
+        }
+
+        return $earned;
     }
 
     private function paidDaysFor(Employee $employee, int $year, HrSetting $rules, ?int $override): int

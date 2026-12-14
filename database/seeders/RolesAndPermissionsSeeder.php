@@ -21,8 +21,9 @@ class RolesAndPermissionsSeeder extends Seeder
         'shipments' => ['view', 'manage'],
         'inventory' => ['view', 'receive', 'delete-sales'],
         'reports' => ['view'],
+        'sales' => ['view', 'import'],
         'quotes' => ['view', 'manage'],
-        'hr' => ['view', 'manage', 'approve-payroll'],
+        'hr' => ['view', 'manage'],
     ];
 
     /**
@@ -38,7 +39,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'suppliers.view', 'suppliers.manage', 'products.view', 'products.manage',
             'purchase-orders.view', 'purchase-orders.create', 'purchase-orders.manage', 'purchase-orders.approve',
             'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive', 'reports.view',
-            'quotes.view', 'quotes.manage', 'hr.view', 'hr.manage', 'hr.approve-payroll', 'hr.approve-leave',
+            'quotes.view', 'quotes.manage', 'hr.view', 'hr.manage', 'hr.approve-leave',
         ],
         'Regional Director' => [
             'organization.manage-users', 'suppliers.view', 'products.view',
@@ -81,11 +82,18 @@ class RolesAndPermissionsSeeder extends Seeder
         'Warehouse Staff' => [
             'inventory.view', 'inventory.receive',
         ],
+        'Labour' => [],
         'Sales Executive' => [
             'products.view', 'reports.view',
         ],
-        'Sales Invoicing & Cash Officer' => [
-            'purchase-orders.view', 'shipments.view', 'reports.view',
+        'Salesman' => [
+            'products.view',
+        ],
+        'Sales Invoicing Officer' => [
+            'sales.view', 'sales.import', 'shipments.view', 'reports.view',
+        ],
+        'Cash Officer' => [
+            'sales.view', 'purchase-orders.view', 'reports.view',
         ],
         'Driver' => [
             'shipments.view',

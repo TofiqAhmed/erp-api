@@ -37,7 +37,7 @@ class UserFromEmployeeTest extends TestCase
 
         $employee = Employee::create([
             'branch_id' => $branch->id, 'employee_code' => 'E-1', 'name' => 'Ali Khan', 'status' => 'on_leave',
-            'joining_date' => '2020-01-01', 'basic_salary' => 5000,
+            'joining_date' => '2020-01-01',
         ]);
         $payload = [
             'name' => 'Ali Khan', 'email' => 'ali@example.test', 'password' => 'Secret#123', 'role' => 'Warehouse Staff',

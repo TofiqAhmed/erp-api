@@ -154,7 +154,17 @@ class DataEntryDashboardTest extends TestCase
         $this->assertSame(1, $thisWeek['sales_uploads']);
     }
 
-    public function test_it_requires_inventory_view(): void
+    public function test_someone_who_only_views_sales_can_open_it(): void
+    {
+        $user = User::factory()->create();
+        $user->givePermissionTo(Permission::findOrCreate('sales.view', 'web'));
+        Permission::findOrCreate('inventory.view', 'web');
+        Sanctum::actingAs($user);
+
+        $this->getJson('/api/v1/dashboard/data-entry')->assertOk();
+    }
+
+    public function test_it_requires_inventory_or_sales_view(): void
     {
         Sanctum::actingAs(User::factory()->create());
 

@@ -2,8 +2,10 @@
 
 namespace Tests\Feature\Access;
 
+use App\Models\User;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Laravel\Sanctum\Sanctum;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -26,7 +28,8 @@ class OperationalRolesTest extends TestCase
     {
         return [
             'Sales Executive' => ['Sales Executive', ['products.view', 'reports.view']],
-            'Sales Invoicing & Cash Officer' => ['Sales Invoicing & Cash Officer', ['purchase-orders.view', 'shipments.view', 'reports.view']],
+            'Sales Invoicing Officer' => ['Sales Invoicing Officer', ['sales.view', 'sales.import', 'shipments.view', 'reports.view']],
+            'Cash Officer' => ['Cash Officer', ['sales.view', 'purchase-orders.view', 'reports.view']],
             'Warehouse Staff' => ['Warehouse Staff', ['inventory.view', 'inventory.receive']],
             'Driver' => ['Driver', ['shipments.view']],
             'Data Entry Operator' => ['Data Entry Operator', ['suppliers.view', 'products.view', 'purchase-orders.view', 'purchase-orders.create', 'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive', 'quotes.view', 'quotes.manage']],
@@ -46,6 +49,20 @@ class OperationalRolesTest extends TestCase
             $role->permissions->pluck('name')->all(),
             "{$roleName} should have exactly: ".implode(', ', $expectedPermissions)
         );
+    }
+
+    public function test_the_invoicing_officer_reaches_sales_without_inventory(): void
+    {
+        $officer = User::factory()->create();
+        $officer->assignRole('Sales Invoicing Officer');
+        Sanctum::actingAs($officer);
+
+        $this->getJson('/api/v1/sales')->assertOk();
+        $this->get('/api/v1/sales/import/sample')->assertOk();
+        $this->getJson('/api/v1/reports/sales')->assertOk();
+        $this->getJson('/api/v1/reports/inventory')->assertForbidden();
+        $this->assertFalse($officer->can('inventory.view'));
+        $this->assertFalse($officer->can('inventory.delete-sales'));
     }
 
     public function test_data_entry_operator_can_key_in_orders_but_not_approve_or_change_master_data(): void

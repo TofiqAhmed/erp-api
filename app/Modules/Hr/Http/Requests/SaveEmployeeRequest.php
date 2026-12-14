@@ -36,7 +36,6 @@ class SaveEmployeeRequest extends FormRequest
     {
         $employee = $this->route('employee');
         $branchIds = app(ScopeResolver::class)->accessibleBranchIds($this->user());
-        $money = ['nullable', 'numeric', 'min:0', 'max:9999999999'];
         $status = $this->input('status');
         $createLogin = $this->boolean('create_login') && $employee === null;
 
@@ -97,10 +96,6 @@ class SaveEmployeeRequest extends FormRequest
             'create_login' => ['sometimes', 'boolean'],
             'password' => [Rule::requiredIf($createLogin), 'nullable', 'string', 'min:8', 'max:255'],
             'role' => [Rule::requiredIf($createLogin), 'nullable', 'string', 'exists:roles,name', Rule::notIn($this->user()->rolesNotAssignable())],
-            'basic_salary' => ['required', 'numeric', 'min:0', 'max:9999999999'],
-            'housing_allowance' => $money,
-            'transport_allowance' => $money,
-            'other_allowance' => $money,
             'leave_taken_before' => ['nullable', 'integer', 'min:0', 'max:2000'],
             'tickets_used_before' => ['nullable', 'integer', 'min:0', 'max:100'],
         ];

@@ -33,7 +33,7 @@ class SaleImportController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        abort_unless($request->user()->can('inventory.view'), 403);
+        abort_unless($request->user()->canAny(['inventory.view', 'sales.view']), 403);
 
         $branchIds = $this->scopeResolver->accessibleBranchIds($request->user());
 
@@ -60,7 +60,7 @@ class SaleImportController extends Controller
      */
     public function show(Request $request, SaleImport $saleImport): JsonResponse
     {
-        abort_unless($request->user()->can('inventory.view'), 403);
+        abort_unless($request->user()->canAny(['inventory.view', 'sales.view']), 403);
 
         $branchIds = $this->scopeResolver->accessibleBranchIds($request->user());
         abort_if($branchIds !== null && ! in_array($saleImport->branch_id, $branchIds, true), 403);
@@ -135,7 +135,7 @@ class SaleImportController extends Controller
 
     public function sample(Request $request): StreamedResponse
     {
-        abort_unless($request->user()->can('inventory.receive'), 403);
+        abort_unless($request->user()->canAny(['inventory.receive', 'sales.import']), 403);
 
         $spreadsheet = new Spreadsheet;
         $sheet = $spreadsheet->getActiveSheet();

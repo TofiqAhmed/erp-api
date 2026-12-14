@@ -63,7 +63,7 @@ class EmployeeAccountAndDocumentsTest extends TestCase
     {
         return [
             'branch_id' => $this->jeddah->id, 'employee_code' => 'E-1', 'name' => 'Ali Khan', 'is_saudi' => false,
-            'joining_date' => '2020-01-01', 'basic_salary' => 5000, ...$overrides,
+            'joining_date' => '2020-01-01', ...$overrides,
         ];
     }
 
