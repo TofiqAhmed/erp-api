@@ -37,7 +37,7 @@ class SalesReportController extends Controller
      */
     public function __invoke(Request $request): JsonResponse
     {
-        abort_unless($request->user()->can('reports.view') && $request->user()->canAny(['inventory.view', 'sales.view']), 403);
+        abort_unless($request->user()->can('reports.sales') && $request->user()->canAny(['inventory.view', 'sales.view']), 403);
 
         $filters = $request->validate([
             'days' => ['nullable', 'integer', 'min:1', 'max:365'],

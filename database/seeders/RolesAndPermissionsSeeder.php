@@ -20,11 +20,21 @@ class RolesAndPermissionsSeeder extends Seeder
         'purchase-orders' => ['view', 'create', 'manage', 'approve'],
         'shipments' => ['view', 'manage'],
         'inventory' => ['view', 'receive', 'delete-sales'],
-        'reports' => ['view'],
+        'reports' => ['view', 'orders', 'sales', 'inventory', 'payments', 'suppliers', 'employee-documents'],
         'sales' => ['view', 'import'],
         'quotes' => ['view', 'manage'],
         'employees' => ['view', 'create', 'edit', 'delete'],
         'leaves' => ['view-requests', 'view-balances', 'view-rules', 'record-leave', 'edit-balances', 'edit-rules', 'approve'],
+    ];
+
+    /**
+     * One permission per report. reports.view still opens the Reports page and
+     * the dashboard figures; each report also needs its own.
+     *
+     * @var list<string>
+     */
+    private const REPORT_PERMISSIONS = [
+        'reports.orders', 'reports.sales', 'reports.inventory', 'reports.payments', 'reports.suppliers',
     ];
 
     /**
@@ -39,24 +49,25 @@ class RolesAndPermissionsSeeder extends Seeder
             'organization.manage-currencies',
             'suppliers.view', 'suppliers.manage', 'products.view', 'products.manage',
             'purchase-orders.view', 'purchase-orders.create', 'purchase-orders.manage', 'purchase-orders.approve',
-            'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive', 'reports.view',
+            'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive', 'reports.view', ...self::REPORT_PERMISSIONS,
             'quotes.view', 'quotes.manage', 'employees.view', 'employees.create', 'employees.edit', 'employees.delete',
+            'reports.employee-documents',
             'leaves.view-requests', 'leaves.view-balances', 'leaves.view-rules',
             'leaves.record-leave', 'leaves.edit-balances', 'leaves.edit-rules', 'leaves.approve',
         ],
         'Regional Director' => [
             'organization.manage-users', 'suppliers.view', 'products.view',
             'purchase-orders.view', 'purchase-orders.approve', 'shipments.view',
-            'inventory.view', 'reports.view', 'quotes.view',
+            'inventory.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'quotes.view',
         ],
         'Country Manager' => [
             'organization.manage-users', 'suppliers.view', 'products.view',
             'purchase-orders.view', 'purchase-orders.approve', 'shipments.view',
-            'inventory.view', 'reports.view', 'quotes.view',
+            'inventory.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'quotes.view',
         ],
         'Branch Manager' => [
             'suppliers.view', 'products.view', 'purchase-orders.view',
-            'purchase-orders.approve', 'shipments.view', 'inventory.view', 'reports.view',
+            'purchase-orders.approve', 'shipments.view', 'inventory.view', 'reports.view', ...self::REPORT_PERMISSIONS,
             'quotes.view', 'quotes.manage',
         ],
         'Procurement/Import Officer' => [
@@ -87,29 +98,29 @@ class RolesAndPermissionsSeeder extends Seeder
         ],
         'Labour' => [],
         'Sales Executive' => [
-            'products.view', 'reports.view',
+            'products.view', 'reports.view', ...self::REPORT_PERMISSIONS,
         ],
         'Salesman' => [
             'products.view',
         ],
         'Sales Invoicing Officer' => [
-            'sales.view', 'sales.import', 'shipments.view', 'reports.view',
+            'sales.view', 'sales.import', 'shipments.view', 'reports.view', ...self::REPORT_PERMISSIONS,
         ],
         'Cash Officer' => [
-            'sales.view', 'purchase-orders.view', 'reports.view',
+            'sales.view', 'purchase-orders.view', 'reports.view', ...self::REPORT_PERMISSIONS,
         ],
         'Driver' => [
             'shipments.view',
         ],
 
         'Human Resource' => [
-            'employees.view', 'employees.create', 'employees.edit', 'employees.delete',
+            'employees.view', 'employees.create', 'employees.edit', 'employees.delete', 'reports.employee-documents',
             'leaves.view-requests', 'leaves.view-balances', 'leaves.view-rules',
             'leaves.record-leave', 'leaves.edit-balances', 'leaves.edit-rules', 'leaves.approve',
         ],
 
         'Finance Viewer' => [
-            'purchase-orders.view', 'shipments.view', 'reports.view',
+            'purchase-orders.view', 'shipments.view', 'reports.view', ...self::REPORT_PERMISSIONS,
         ],
     ];
 

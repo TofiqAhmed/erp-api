@@ -57,7 +57,7 @@ class OrderReportTest extends TestCase
         OrgScopeAssignment::create(['user_id' => $user->id, 'scope_type' => 'global']);
 
         if ($withPermission) {
-            $user->givePermissionTo(Permission::findOrCreate('reports.view', 'web'));
+            $user->givePermissionTo(Permission::findOrCreate('reports.orders', 'web'));
         }
 
         return $user;

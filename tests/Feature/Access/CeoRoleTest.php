@@ -42,6 +42,8 @@ class CeoRoleTest extends TestCase
             'shipments.manage',
             'inventory.receive',
             'reports.view',
+            'reports.orders',
+            'reports.employee-documents',
         ] as $expected) {
             $this->assertContains($expected, $permissions, "CEO should have {$expected}.");
         }

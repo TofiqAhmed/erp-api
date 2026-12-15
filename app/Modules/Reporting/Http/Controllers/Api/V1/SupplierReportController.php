@@ -40,7 +40,7 @@ class SupplierReportController extends Controller
      */
     public function __invoke(Request $request): JsonResponse
     {
-        abort_unless($request->user()->can('reports.view'), 403);
+        abort_unless($request->user()->can('reports.suppliers'), 403);
 
         $filters = $request->validate([
             'filter' => ['nullable', 'string', 'in:'.implode(',', self::FILTERS)],

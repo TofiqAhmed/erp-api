@@ -37,7 +37,7 @@ class OrderReportController extends Controller
      */
     public function __invoke(Request $request): JsonResponse
     {
-        abort_unless($request->user()->can('reports.view'), 403);
+        abort_unless($request->user()->can('reports.orders'), 403);
 
         $filters = $request->validate([
             'status' => ['nullable', 'array'],

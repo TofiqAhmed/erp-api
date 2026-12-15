@@ -39,7 +39,7 @@ class InventoryReportController extends Controller
      */
     public function __invoke(Request $request): JsonResponse
     {
-        abort_unless($request->user()->can('reports.view') && $request->user()->can('inventory.view'), 403);
+        abort_unless($request->user()->can('reports.inventory') && $request->user()->can('inventory.view'), 403);
 
         $filters = $request->validate([
             'status' => ['nullable', 'string', 'in:'.implode(',', self::STOCK_STATUSES)],

@@ -52,7 +52,7 @@ class InventoryReportTest extends TestCase
         $this->uom = UnitOfMeasure::create(['code' => 'KG', 'name' => 'Kilogram']);
 
         $this->manager = User::factory()->create(['branch_id' => $this->jeddah->id]);
-        $this->manager->givePermissionTo(Permission::findOrCreate('reports.view', 'web'));
+        $this->manager->givePermissionTo(Permission::findOrCreate('reports.inventory', 'web'));
         $this->manager->givePermissionTo(Permission::findOrCreate('inventory.view', 'web'));
         OrgScopeAssignment::create(['user_id' => $this->manager->id, 'scope_type' => 'branch', 'scope_id' => $this->jeddah->id]);
     }
@@ -224,7 +224,7 @@ class InventoryReportTest extends TestCase
     {
         $user = User::factory()->create();
         OrgScopeAssignment::create(['user_id' => $user->id, 'scope_type' => 'global']);
-        $user->givePermissionTo(Permission::findOrCreate('reports.view', 'web'));
+        $user->givePermissionTo(Permission::findOrCreate('reports.inventory', 'web'));
 
         Sanctum::actingAs($user);
 

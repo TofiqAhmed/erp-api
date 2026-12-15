@@ -53,7 +53,7 @@ class PaymentReportTest extends TestCase
         $this->product = Product::create(['category_id' => $category->id, 'sku' => 'RICE', 'name' => 'Rice', 'default_uom_id' => $this->uom->id]);
 
         $this->manager = User::factory()->create(['branch_id' => $this->jeddah->id]);
-        $this->manager->givePermissionTo(Permission::findOrCreate('reports.view', 'web'));
+        $this->manager->givePermissionTo(Permission::findOrCreate('reports.payments', 'web'));
         OrgScopeAssignment::create(['user_id' => $this->manager->id, 'scope_type' => 'branch', 'scope_id' => $this->jeddah->id]);
     }
 
