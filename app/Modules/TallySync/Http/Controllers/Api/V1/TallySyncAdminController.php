@@ -40,12 +40,34 @@ class TallySyncAdminController extends Controller
             'COUNT(*) as total, SUM(deleted_in_tally) as deleted, SUM(is_cancelled) as cancelled, MIN(voucher_date) as first_date, MAX(voucher_date) as last_date',
         )->first();
 
-        $recentDays = (clone $vouchers)
+        // Per day and voucher type, summed in the database so every digit survives; the day totals are built from these rows.
+        $recent = (clone $vouchers)
+            ->where('deleted_in_tally', false)
+            ->where('voucher_date', '>=', now()->subDays(13)->toDateString())
+            ->groupBy('voucher_date', 'voucher_type')
+            ->orderByDesc('voucher_date')
+            ->orderBy('voucher_type')
+            ->get(['voucher_date', 'voucher_type', DB::raw('COUNT(*) as voucher_count'), DB::raw('SUM(amount) as amount_total')]);
+
+        $dayTotals = (clone $vouchers)
             ->where('deleted_in_tally', false)
             ->where('voucher_date', '>=', now()->subDays(13)->toDateString())
             ->groupBy('voucher_date')
-            ->orderByDesc('voucher_date')
-            ->get(['voucher_date', DB::raw('COUNT(*) as voucher_count'), DB::raw('SUM(amount) as amount_total')]);
+            ->get(['voucher_date', DB::raw('COUNT(*) as voucher_count'), DB::raw('SUM(amount) as amount_total')])
+            ->mapWithKeys(fn (TallyVoucher $row): array => [$row->voucher_date->toDateString() => $row]);
+
+        $recentDays = $recent->groupBy(fn (TallyVoucher $row): string => $row->voucher_date->toDateString())
+            ->map(fn ($rows, string $date): array => [
+                'date' => $date,
+                'count' => (int) $dayTotals[$date]->voucher_count,
+                // Summed by the database as a DECIMAL, so no digit is lost to float rounding.
+                'amount_total' => (string) $dayTotals[$date]->amount_total,
+                'types' => $rows->map(fn (TallyVoucher $row): array => [
+                    'voucher_type' => $row->voucher_type,
+                    'count' => (int) $row->voucher_count,
+                    'amount_total' => (string) $row->amount_total,
+                ])->values()->all(),
+            ])->values();
 
         $masters = TallyMaster::query()
             ->where('company_name', $company)
@@ -78,14 +100,17 @@ class TallySyncAdminController extends Controller
                 'total' => (int) $row->total,
                 'deleted_in_tally' => (int) $row->deleted,
             ])->all(),
-            'recent_days' => $recentDays->map(fn (TallyVoucher $row): array => [
-                'date' => $row->voucher_date->toDateString(),
-                'count' => (int) $row->voucher_count,
-                'amount_total' => (string) $row->amount_total,
-            ])->all(),
+            'recent_days' => $recentDays->all(),
             'last_24h' => [
                 'batches' => (clone $batches)->count(),
                 'records' => (int) (clone $batches)->sum('record_count'),
+                'by_entity' => (clone $batches)->groupBy('entity')->orderBy('entity')
+                    ->get(['entity', DB::raw('COUNT(*) as batch_count'), DB::raw('SUM(record_count) as record_total')])
+                    ->map(fn (TallySyncBatch $row): array => [
+                        'entity' => $row->entity,
+                        'batches' => (int) $row->batch_count,
+                        'records' => (int) $row->record_total,
+                    ])->all(),
                 'last_batch_at' => TallySyncBatch::query()->where('company_name', $company)->max('received_at'),
             ],
         ]);
@@ -108,7 +133,18 @@ class TallySyncAdminController extends Controller
             ->orderByDesc('id')
             ->paginate(50);
 
+        $counts = TallySyncEvent::query()
+            ->where('company_name', $company ?? '')
+            ->where('occurred_at', '>=', now()->subDay())
+            ->groupBy('level')
+            ->pluck(DB::raw('COUNT(*)'), 'level');
+
         return response()->json([
+            'counts_24h' => [
+                'info' => (int) ($counts['info'] ?? 0),
+                'warn' => (int) ($counts['warn'] ?? 0),
+                'error' => (int) ($counts['error'] ?? 0),
+            ],
             'data' => collect($events->items())->map(fn (TallySyncEvent $event): array => [
                 'id' => $event->id,
                 'level' => $event->level,
