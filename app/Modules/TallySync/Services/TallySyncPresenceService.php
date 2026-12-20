@@ -1,0 +1,68 @@
+<?php
+
+namespace App\Modules\TallySync\Services;
+
+use App\Modules\TallySync\Models\TallyMaster;
+use App\Modules\TallySync\Models\TallyVoucher;
+use Illuminate\Database\Eloquent\Builder;
+
+/**
+ * Tally never says what was deleted, so the agent sends the full list of
+ * GUIDs it can still see (for one voucher date, or one kind of master) and
+ * whatever is missing from it is flagged — never deleted — here.
+ */
+class TallySyncPresenceService
+{
+    /**
+     * @param  list<string>  $guids
+     * @return array{marked_deleted: int, restored: int, existing: int}|null null when the list is empty but rows exist
+     */
+    public function markVouchers(string $companyName, string $date, array $guids): ?array
+    {
+        return $this->mark(
+            TallyVoucher::query()->where('company_name', $companyName)->whereDate('voucher_date', $date),
+            $guids,
+        );
+    }
+
+    /**
+     * @param  list<string>  $guids
+     * @return array{marked_deleted: int, restored: int, existing: int}|null null when the list is empty but rows exist
+     */
+    public function markMasters(string $companyName, string $entity, array $guids): ?array
+    {
+        return $this->mark(
+            TallyMaster::query()->where('company_name', $companyName)->where('entity', $entity),
+            $guids,
+        );
+    }
+
+    /**
+     * @param  Builder<TallyVoucher>|Builder<TallyMaster>  $scope
+     * @param  list<string>  $guids
+     * @return array{marked_deleted: int, restored: int, existing: int}|null
+     */
+    private function mark(Builder $scope, array $guids): ?array
+    {
+        $held = (clone $scope)->pluck('deleted_in_tally', 'guid');
+
+        // An empty list for a day that has rows is far more likely a failed read
+        // than a day where everything was deleted, so it is refused.
+        if ($guids === [] && $held->isNotEmpty()) {
+            return null;
+        }
+
+        $present = array_flip($guids);
+        $toDelete = $held->filter(fn ($deleted, $guid) => ! $deleted && ! isset($present[$guid]))->keys()->all();
+        $toRestore = $held->filter(fn ($deleted, $guid) => $deleted && isset($present[$guid]))->keys()->all();
+
+        foreach (array_chunk($toDelete, 500) as $chunk) {
+            (clone $scope)->whereIn('guid', $chunk)->update(['deleted_in_tally' => true]);
+        }
+        foreach (array_chunk($toRestore, 500) as $chunk) {
+            (clone $scope)->whereIn('guid', $chunk)->update(['deleted_in_tally' => false]);
+        }
+
+        return ['marked_deleted' => count($toDelete), 'restored' => count($toRestore), 'existing' => $held->count()];
+    }
+}
