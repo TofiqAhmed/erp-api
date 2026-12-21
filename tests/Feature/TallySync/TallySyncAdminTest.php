@@ -3,6 +3,7 @@
 namespace Tests\Feature\TallySync;
 
 use App\Models\User;
+use App\Modules\TallySync\Models\TallyVoucher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
@@ -132,5 +133,57 @@ class TallySyncAdminTest extends TestCase
         $this->getJson('/api/v1/tally-sync-admin/overview')->assertForbidden();
         $this->getJson('/api/v1/tally-sync-admin/events')->assertForbidden();
         $this->getJson('/api/v1/tally-sync-admin/batches')->assertForbidden();
+    }
+
+    public function test_admin_can_browse_every_master_kind_with_all_its_fields_and_the_vouchers(): void
+    {
+        $headers = $this->agentHeaders();
+        $send = fn (string $entity, array $records) => $this->postJson('/api/v1/tally-sync/masters', [
+            'batch_uuid' => (string) Str::uuid(), 'company_name' => self::COMPANY, 'entity' => $entity, 'records' => $records,
+        ], $headers)->assertOk();
+
+        $send('cost_centre', [
+            ['guid' => 'e-1', 'alter_id' => 1, 'name' => 'Ali Khan', 'parent' => 'Drivers', 'payload' => ['forpayroll' => 'Yes', 'isemployeegroup' => 'No', 'designation' => 'Driver', 'dateofjoin' => '20200101']],
+            ['guid' => 'e-2', 'alter_id' => 2, 'name' => 'Drivers', 'parent' => null, 'payload' => ['forpayroll' => 'Yes', 'isemployeegroup' => 'Yes']],
+            ['guid' => 'c-1', 'alter_id' => 3, 'name' => 'Truck 1110', 'parent' => 'Vehicles', 'payload' => ['forpayroll' => 'No']],
+        ]);
+        $send('ledger', [
+            ['guid' => 'l-1', 'alter_id' => 4, 'name' => 'Basic Salary', 'parent' => 'Staff Costs', 'payload' => ['paytype' => 'Earnings for Employees']],
+            ['guid' => 'l-2', 'alter_id' => 5, 'name' => 'Cash', 'parent' => 'Cash-in-Hand', 'payload' => ['paytype' => 'Not Applicable']],
+        ]);
+        $send('budget', [['guid' => 'b-1', 'alter_id' => 6, 'name' => 'Budget 2026', 'parent' => null, 'payload' => ['useactuals' => 'No']]]);
+        $this->postJson('/api/v1/tally-sync/vouchers', [
+            'batch_uuid' => (string) Str::uuid(), 'company_name' => self::COMPANY,
+            'records' => [['guid' => 'v-1', 'alter_id' => 7, 'voucher_type' => 'Payment', 'voucher_number' => 'P-9', 'voucher_date' => '2026-12-01', 'party_ledger' => 'Cash', 'amount_raw' => '50.00', 'payload' => ['narration' => 'Fuel']]],
+        ], $headers)->assertOk();
+        $this->app['auth']->forgetGuards();
+
+        Sanctum::actingAs($this->superAdmin());
+
+        $this->getJson('/api/v1/tally-sync-admin/masters?entity=cost_centre&only=employees')->assertOk()
+            ->assertJsonPath('total', 1)->assertJsonPath('data.0.name', 'Ali Khan');
+        $this->getJson('/api/v1/tally-sync-admin/masters?entity=cost_centre&only=employee_groups')->assertOk()->assertJsonPath('total', 1);
+        $this->getJson('/api/v1/tally-sync-admin/masters?entity=ledger&only=pay_heads')->assertOk()
+            ->assertJsonPath('total', 1)->assertJsonPath('data.0.name', 'Basic Salary');
+        $this->getJson('/api/v1/tally-sync-admin/masters?entity=budget')->assertOk()->assertJsonPath('total', 1);
+        $this->getJson('/api/v1/tally-sync-admin/masters?entity=cost_centre&search=truck')->assertOk()->assertJsonPath('data.0.guid', 'c-1');
+
+        $id = $this->getJson('/api/v1/tally-sync-admin/masters?entity=cost_centre&only=employees')->json('data.0.id');
+        $this->getJson("/api/v1/tally-sync-admin/masters/{$id}")->assertOk()->assertJsonPath('data.payload.designation', 'Driver');
+
+        $vouchers = $this->getJson('/api/v1/tally-sync-admin/vouchers?voucher_type=Payment&search=P-9')->assertOk()
+            ->assertJsonPath('total', 1)->assertJsonPath('voucher_types.0', 'Payment')
+            ->assertJsonPath('companies', [self::COMPANY])->assertJsonPath('company_name', self::COMPANY);
+        $this->getJson('/api/v1/tally-sync-admin/vouchers/'.$vouchers->json('data.0.id'))->assertOk()->assertJsonPath('data.payload.narration', 'Fuel');
+
+        // One day and type from the Recent days tab: a voucher removed from Tally is left out, as in the day totals.
+        TallyVoucher::query()->create(['company_name' => self::COMPANY, 'guid' => 'v-2', 'alter_id' => 8, 'voucher_type' => 'Payment', 'voucher_number' => 'P-10', 'voucher_date' => '2026-12-01', 'deleted_in_tally' => true, 'synced_at' => now(), 'payload' => []]);
+        $this->getJson('/api/v1/tally-sync-admin/vouchers?from=2026-12-01&to=2026-12-01&voucher_type=Payment')->assertJsonPath('total', 2);
+        $this->getJson('/api/v1/tally-sync-admin/vouchers?from=2026-12-01&to=2026-12-01&voucher_type=Payment&without_removed=1')
+            ->assertJsonPath('total', 1)->assertJsonPath('data.0.voucher_number', 'P-9');
+
+        Sanctum::actingAs(User::factory()->create());
+        $this->getJson('/api/v1/tally-sync-admin/masters?entity=ledger')->assertForbidden();
+        $this->getJson("/api/v1/tally-sync-admin/masters/{$id}")->assertForbidden();
     }
 }

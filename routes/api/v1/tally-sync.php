@@ -1,7 +1,9 @@
 <?php
 
+use App\Modules\TallySync\Http\Controllers\Api\V1\EmployeeTallyLedgerController;
 use App\Modules\TallySync\Http\Controllers\Api\V1\TallySyncAdminController;
 use App\Modules\TallySync\Http\Controllers\Api\V1\TallySyncController;
+use App\Modules\TallySync\Http\Controllers\Api\V1\TallySyncRequestController;
 use App\Modules\TallySync\Http\Middleware\EnsureTallySyncToken;
 use Illuminate\Support\Facades\Route;
 
@@ -16,6 +18,8 @@ Route::prefix('tally-sync')->middleware(['auth:sanctum', EnsureTallySyncToken::c
     Route::post('vouchers/presence', [TallySyncController::class, 'vouchersPresence']);
     Route::post('masters/presence', [TallySyncController::class, 'mastersPresence']);
     Route::post('heartbeat', [TallySyncController::class, 'heartbeat']);
+    Route::get('requests/next', [TallySyncRequestController::class, 'next']);
+    Route::post('requests/{syncRequest}/progress', [TallySyncRequestController::class, 'progress'])->whereNumber('syncRequest');
 });
 
 // Read-only views for the admin panel (Super Admin), on the normal user login.
@@ -23,4 +27,19 @@ Route::prefix('tally-sync-admin')->middleware('org-auth')->group(function (): vo
     Route::get('overview', [TallySyncAdminController::class, 'overview']);
     Route::get('events', [TallySyncAdminController::class, 'events']);
     Route::get('batches', [TallySyncAdminController::class, 'batches']);
+    Route::get('masters', [TallySyncAdminController::class, 'masters']);
+    Route::get('masters/{master}', [TallySyncAdminController::class, 'master'])->whereNumber('master');
+    Route::get('vouchers', [TallySyncAdminController::class, 'vouchers']);
+    Route::get('vouchers/{voucher}', [TallySyncAdminController::class, 'voucher'])->whereNumber('voucher');
+    Route::get('requests', [TallySyncRequestController::class, 'index']);
+    Route::post('requests', [TallySyncRequestController::class, 'store']);
+    Route::post('requests/{syncRequest}/cancel', [TallySyncRequestController::class, 'cancel'])->whereNumber('syncRequest');
+});
+
+// An employee's Tally ledgers and balances, on their HR page.
+Route::prefix('hr/employees/{employee}/tally-ledgers')->middleware('org-auth')->group(function (): void {
+    Route::get('/', [EmployeeTallyLedgerController::class, 'index']);
+    Route::get('unlinked', [EmployeeTallyLedgerController::class, 'unlinked']);
+    Route::post('/', [EmployeeTallyLedgerController::class, 'store']);
+    Route::delete('{tallyGuid}', [EmployeeTallyLedgerController::class, 'destroy']);
 });

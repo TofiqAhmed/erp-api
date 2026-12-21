@@ -182,6 +182,105 @@ class TallySyncAdminController extends Controller
         ]);
     }
 
+    /**
+     * Browse the mirrored masters of one kind, with every field Tally sent.
+     * Payroll lives inside other kinds in Tally: employees and employee
+     * groups are cost centres, pay heads are ledgers.
+     */
+    public function masters(Request $request): JsonResponse
+    {
+        $this->authorizeAdmin($request);
+
+        $filters = $request->validate([
+            'entity' => ['required', 'string', 'max:32'],
+            'search' => ['nullable', 'string', 'max:255'],
+            'only' => ['nullable', 'in:employees,employee_groups,pay_heads'],
+            'deleted' => ['nullable', 'boolean'],
+        ]);
+
+        $masters = TallyMaster::query()
+            ->where('company_name', $this->company($request) ?? '')
+            ->where('entity', $filters['entity'])
+            ->when($filters['search'] ?? null, fn ($query, string $search) => $query->where(
+                fn ($match) => $match->where('name', 'like', "%{$search}%")->orWhere('parent', 'like', "%{$search}%"),
+            ))
+            ->when(($filters['only'] ?? null) === 'employees', fn ($query) => $query
+                ->where('payload->forpayroll', 'Yes')->where('payload->isemployeegroup', '!=', 'Yes'))
+            ->when(($filters['only'] ?? null) === 'employee_groups', fn ($query) => $query
+                ->where('payload->forpayroll', 'Yes')->where('payload->isemployeegroup', 'Yes'))
+            ->when(($filters['only'] ?? null) === 'pay_heads', fn ($query) => $query
+                ->whereNotNull('payload->paytype')->whereNotIn('payload->paytype', ['', 'Not Applicable']))
+            ->when(array_key_exists('deleted', $filters) && $filters['deleted'] !== null, fn ($query) => $query
+                ->where('deleted_in_tally', (bool) $filters['deleted']))
+            ->orderBy('name')
+            ->paginate(50, ['id', 'entity', 'guid', 'alter_id', 'name', 'parent', 'opening_balance_raw', 'deleted_in_tally', 'synced_at']);
+
+        return response()->json([
+            'data' => $masters->items(),
+            'current_page' => $masters->currentPage(),
+            'last_page' => $masters->lastPage(),
+            'total' => $masters->total(),
+        ]);
+    }
+
+    public function master(Request $request, TallyMaster $master): JsonResponse
+    {
+        $this->authorizeAdmin($request);
+
+        return response()->json(['data' => $master]);
+    }
+
+    /**
+     * Browse the mirrored vouchers, newest first.
+     */
+    public function vouchers(Request $request): JsonResponse
+    {
+        $this->authorizeAdmin($request);
+
+        $filters = $request->validate([
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+            'voucher_type' => ['nullable', 'string', 'max:255'],
+            'search' => ['nullable', 'string', 'max:255'],
+            'without_removed' => ['nullable', 'boolean'],
+        ]);
+
+        $vouchers = TallyVoucher::query()
+            ->where('company_name', $this->company($request) ?? '')
+            ->when($filters['from'] ?? null, fn ($query, string $from) => $query->where('voucher_date', '>=', $from))
+            ->when($filters['to'] ?? null, fn ($query, string $to) => $query->where('voucher_date', '<=', $to))
+            ->when($filters['voucher_type'] ?? null, fn ($query, string $type) => $query->where('voucher_type', $type))
+            // The day totals leave out vouchers removed from Tally; this lets a list match them.
+            ->when($filters['without_removed'] ?? false, fn ($query) => $query->where('deleted_in_tally', false))
+            ->when($filters['search'] ?? null, fn ($query, string $search) => $query->where(
+                fn ($match) => $match->where('voucher_number', 'like', "%{$search}%")->orWhere('party_ledger', 'like', "%{$search}%"),
+            ))
+            ->orderByDesc('voucher_date')
+            ->orderByDesc('id')
+            ->paginate(50, ['id', 'guid', 'alter_id', 'voucher_type', 'voucher_number', 'voucher_date', 'party_ledger', 'amount_raw', 'is_cancelled', 'deleted_in_tally']);
+
+        $types = TallyVoucher::query()->where('company_name', $this->company($request) ?? '')
+            ->distinct()->orderBy('voucher_type')->pluck('voucher_type');
+
+        return response()->json([
+            'data' => $vouchers->items(),
+            'voucher_types' => $types,
+            // Every company with vouchers in the ERP: this one, and any older year read from its own Tally company.
+            'companies' => TallyVoucher::query()->distinct()->orderBy('company_name')->pluck('company_name'),
+            'company_name' => $this->company($request),
+            'current_page' => $vouchers->currentPage(),
+            'last_page' => $vouchers->lastPage(),
+            'total' => $vouchers->total(),
+        ]);
+    }
+
+    public function voucher(Request $request, TallyVoucher $voucher): JsonResponse
+    {
+        $this->authorizeAdmin($request);
+
+        return response()->json(['data' => $voucher]);
+    }
+
     private function authorizeAdmin(Request $request): void
     {
         abort_unless($request->user()->hasRole(PermissionResolver::SUPER_ADMIN), 403);

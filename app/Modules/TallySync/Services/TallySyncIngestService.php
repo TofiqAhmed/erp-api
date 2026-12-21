@@ -11,6 +11,8 @@ use Illuminate\Support\Facades\DB;
 
 class TallySyncIngestService
 {
+    public function __construct(private readonly TallyLedgerPostingWriter $postings) {}
+
     /**
      * Apply one batch of masters. A batch the agent sends twice is applied
      * once, and a record older (lower AlterID) than the one already held
@@ -70,6 +72,9 @@ class TallySyncIngestService
                 'updated_at' => $now,
             ],
             ['company_name', 'alter_id', 'voucher_type', 'voucher_number', 'voucher_date', 'party_ledger', 'amount_raw', 'amount', 'is_cancelled', 'payload', 'deleted_in_tally', 'synced_at', 'updated_at'],
+            fn (array $guids) => $this->postings->rewrite(
+                TallyVoucher::query()->whereIn('guid', $guids)->get(['id', 'company_name', 'payload']),
+            ),
         );
     }
 
@@ -78,6 +83,7 @@ class TallySyncIngestService
      * @param  class-string<TallyMaster|TallyVoucher>  $model
      * @param  callable(array<string, mixed>, string): array<string, mixed>  $toRow
      * @param  list<string>  $updateColumns
+     * @param  (callable(list<string>): void)|null  $afterWrite  Given the GUIDs just written, inside the transaction
      * @return array{status: string, received: int, written: int, last_alter_id: int}
      */
     private function ingest(
@@ -89,6 +95,7 @@ class TallySyncIngestService
         string $model,
         callable $toRow,
         array $updateColumns,
+        ?callable $afterWrite = null,
     ): array {
         $duplicate = ['status' => 'duplicate', 'received' => count($records), 'written' => 0, 'last_alter_id' => $this->lastAlterId($companyName, $stream)];
 
@@ -97,7 +104,7 @@ class TallySyncIngestService
         }
 
         try {
-            return DB::transaction(function () use ($batchUuid, $companyName, $entity, $records, $stream, $model, $toRow, $updateColumns): array {
+            return DB::transaction(function () use ($batchUuid, $companyName, $entity, $records, $stream, $model, $toRow, $updateColumns, $afterWrite): array {
                 TallySyncBatch::create([
                     'batch_uuid' => $batchUuid,
                     'company_name' => $companyName,
@@ -125,6 +132,10 @@ class TallySyncIngestService
 
                 if ($rows !== []) {
                     $model::query()->upsert($rows, ['guid'], $updateColumns);
+
+                    if ($afterWrite !== null) {
+                        $afterWrite(array_column($rows, 'guid'));
+                    }
                 }
 
                 $state = TallySyncState::query()->firstOrCreate(

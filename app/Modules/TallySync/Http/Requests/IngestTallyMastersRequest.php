@@ -9,7 +9,7 @@ class IngestTallyMastersRequest extends FormRequest
 {
     public const ENTITIES = [
         'ledger', 'stock_item', 'stock_group', 'stock_category', 'godown', 'unit',
-        'ledger_group', 'voucher_type', 'cost_category', 'cost_centre', 'currency',
+        'ledger_group', 'voucher_type', 'cost_category', 'cost_centre', 'currency', 'budget',
         'employee', 'employee_group', 'pay_head', 'attendance_type',
     ];
 
