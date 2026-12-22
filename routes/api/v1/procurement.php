@@ -12,19 +12,14 @@ use App\Modules\Procurement\Http\Controllers\Api\V1\UnitOfMeasureController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('org-auth')->group(function (): void {
+    // Units, categories and products come from Tally (TallyCatalogSyncService).
+    // A unit Tally lacks (such as MT for weights) can still be added here.
     Route::get('product-categories', [ProductCategoryController::class, 'index']);
-    Route::post('product-categories', [ProductCategoryController::class, 'store']);
-    Route::put('product-categories/{productCategory}', [ProductCategoryController::class, 'update']);
-    Route::delete('product-categories/{productCategory}', [ProductCategoryController::class, 'destroy']);
 
     Route::get('units-of-measure', [UnitOfMeasureController::class, 'index']);
     Route::post('units-of-measure', [UnitOfMeasureController::class, 'store']);
 
-    Route::post('products/import', [ProductController::class, 'import']);
-    Route::get('products/import/sample', [ProductController::class, 'importSample']);
-    Route::get('products/ids', [ProductController::class, 'ids']);
-    Route::post('products/assign-category', [ProductController::class, 'assignCategory']);
-    Route::apiResource('products', ProductController::class);
+    Route::apiResource('products', ProductController::class)->only(['index', 'show', 'update']);
     Route::apiResource('suppliers', SupplierController::class);
 
     Route::get('supplier-items', [SupplierItemController::class, 'index']);

@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class ProductCategory extends Model
 {
-    protected $fillable = ['parent_id', 'code', 'name', 'sort_order'];
+    protected $fillable = ['tally_guid', 'parent_id', 'code', 'name', 'sort_order'];
 
     /**
      * The given categories together with everything under them.

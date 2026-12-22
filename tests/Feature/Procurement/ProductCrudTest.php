@@ -28,68 +28,66 @@ class ProductCrudTest extends TestCase
         $this->uom = UnitOfMeasure::create(['code' => 'KG', 'name' => 'Kilogram']);
     }
 
-    public function test_user_with_products_manage_permission_can_create_a_product(): void
+    private function actingWith(string ...$permissions): void
     {
-        $role = Role::findOrCreate('Procurement Officer', 'web');
-        $role->givePermissionTo(Permission::findOrCreate('products.manage', 'web'));
-
+        $role = Role::findOrCreate('Tester', 'web');
+        $role->givePermissionTo(array_map(fn (string $name) => Permission::findOrCreate($name, 'web'), $permissions));
         $user = User::factory()->create();
         $user->assignRole($role);
-
         Sanctum::actingAs($user);
-
-        $response = $this->postJson('/api/v1/products', [
-            'category_id' => $this->category->id,
-            'sku' => 'RICE-TEST-40KG',
-            'name' => 'Test Rice 40KG',
-            'default_uom_id' => $this->uom->id,
-        ]);
-
-        $response->assertCreated()->assertJsonPath('data.sku', 'RICE-TEST-40KG');
-        $this->assertDatabaseHas('products', ['sku' => 'RICE-TEST-40KG']);
     }
 
-    public function test_user_without_products_manage_permission_cannot_create_a_product(): void
+    private function product(): Product
     {
-        $role = Role::findOrCreate('Viewer Only', 'web');
-        $role->givePermissionTo(Permission::findOrCreate('products.view', 'web'));
-
-        $user = User::factory()->create();
-        $user->assignRole($role);
-
-        Sanctum::actingAs($user);
-
-        $response = $this->postJson('/api/v1/products', [
-            'category_id' => $this->category->id,
-            'sku' => 'RICE-TEST-40KG',
-            'name' => 'Test Rice 40KG',
-            'default_uom_id' => $this->uom->id,
+        return Product::create([
+            'tally_guid' => 'g-1', 'category_id' => $this->category->id, 'sku' => '901503', 'part_no' => '901503',
+            'name' => 'Basmati 40 KG', 'unit' => 'Bag', 'default_uom_id' => $this->uom->id,
         ]);
-
-        $response->assertForbidden();
-        $this->assertDatabaseMissing('products', ['sku' => 'RICE-TEST-40KG']);
     }
 
-    public function test_user_with_products_view_permission_can_list_products(): void
+    public function test_products_come_from_tally_and_cannot_be_created_or_deleted_here(): void
     {
-        $role = Role::findOrCreate('Viewer Only', 'web');
-        $role->givePermissionTo(Permission::findOrCreate('products.view', 'web'));
+        $this->actingWith('products.manage', 'products.view');
+        $product = $this->product();
 
-        $user = User::factory()->create();
-        $user->assignRole($role);
+        $this->postJson('/api/v1/products', ['category_id' => $this->category->id, 'sku' => 'X', 'name' => 'X'])->assertMethodNotAllowed();
+        $this->deleteJson("/api/v1/products/{$product->id}")->assertMethodNotAllowed();
+        $this->postJson('/api/v1/products/import')->assertMethodNotAllowed();
 
-        Sanctum::actingAs($user);
+        $this->assertDatabaseCount('products', 1);
+    }
 
-        $this->getJson('/api/v1/products')->assertOk();
+    public function test_only_fields_tally_does_not_hold_can_be_edited(): void
+    {
+        $this->actingWith('products.manage', 'products.view');
+        $product = $this->product();
+        $other = ProductCategory::create(['code' => 'OIL', 'name' => 'Oils']);
+
+        $this->putJson("/api/v1/products/{$product->id}", [
+            'name' => 'Renamed', 'sku' => 'NEW', 'category_id' => $other->id, 'is_active' => false,
+            'shelf_life_days' => 365, 'weight' => 40, 'weight_uom_id' => $this->uom->id, 'description' => 'Long grain',
+        ])->assertOk()->assertJsonPath('data.shelf_life_days', 365);
+
+        $product->refresh();
+        $this->assertSame('Basmati 40 KG', $product->name);
+        $this->assertSame('901503', $product->sku);
+        $this->assertSame($this->category->id, $product->category_id);
+        $this->assertTrue($product->is_active);
+        $this->assertSame('Long grain', $product->description);
+    }
+
+    public function test_editing_needs_the_manage_permission(): void
+    {
+        $this->actingWith('products.view');
+        $product = $this->product();
+
+        $this->putJson("/api/v1/products/{$product->id}", ['shelf_life_days' => 10])->assertForbidden();
+        $this->getJson('/api/v1/products')->assertOk()->assertJsonCount(1, 'data');
     }
 
     public function test_products_are_split_into_import_and_local_by_part_number_prefix(): void
     {
-        $role = Role::findOrCreate('Viewer', 'web');
-        $role->givePermissionTo(Permission::findOrCreate('products.view', 'web'));
-        $user = User::factory()->create();
-        $user->assignRole($role);
-        Sanctum::actingAs($user);
+        $this->actingWith('products.view');
 
         foreach (['IMP-100', 'imp-200', 'LOC-300', 'PLAIN-1', null] as $i => $partNo) {
             Product::create([

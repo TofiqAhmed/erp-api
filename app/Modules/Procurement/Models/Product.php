@@ -38,7 +38,7 @@ class Product extends Model
     }
 
     protected $fillable = [
-        'category_id', 'sku', 'part_no', 'name', 'description', 'unit', 'per_unit', 'default_uom_id', 'weight', 'weight_uom_id', 'shelf_life_days', 'is_active',
+        'tally_guid', 'category_id', 'sku', 'part_no', 'name', 'description', 'unit', 'per_unit', 'default_uom_id', 'weight', 'weight_uom_id', 'shelf_life_days', 'is_active',
     ];
 
     protected function casts(): array

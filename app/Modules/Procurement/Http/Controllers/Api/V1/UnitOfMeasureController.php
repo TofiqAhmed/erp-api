@@ -21,7 +21,7 @@ class UnitOfMeasureController extends Controller
         abort_unless($request->user()->can('products.manage'), 403);
 
         $data = $request->validate([
-            'code' => ['required', 'string', 'max:10', 'unique:units_of_measure,code'],
+            'code' => ['required', 'string', 'max:60', 'unique:units_of_measure,code'],
             'name' => ['required', 'string', 'max:255'],
             'base_unit_id' => ['nullable', 'integer', 'exists:units_of_measure,id'],
             'conversion_factor' => ['sometimes', 'numeric', 'min:0'],

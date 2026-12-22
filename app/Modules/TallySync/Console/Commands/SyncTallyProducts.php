@@ -4,18 +4,23 @@ namespace App\Modules\TallySync\Console\Commands;
 
 use App\Modules\TallySync\Models\TallyMaster;
 use App\Modules\TallySync\Models\TallySyncState;
-use App\Modules\TallySync\Services\TallyProductSyncService;
+use App\Modules\TallySync\Services\TallyCatalogSyncService;
 use Illuminate\Console\Command;
 
+/**
+ * Incoming masters keep the catalogue in step on their own; this rebuilds it
+ * from every master already received, for example after the tables were
+ * emptied.
+ */
 class SyncTallyProducts extends Command
 {
     protected $signature = 'tally-sync:sync-products
         {--company= : The Tally company (default: the one that reported last)}
         {--commit : Write the changes. Without this flag the command only reports what it would do.}';
 
-    protected $description = 'Match Tally stock items to ERP products by name and bring their unit, category, name and active flag in line.';
+    protected $description = 'Build ERP units, categories and products from the Tally units, stock groups and stock items received so far.';
 
-    public function handle(TallyProductSyncService $products): int
+    public function handle(TallyCatalogSyncService $catalog): int
     {
         $company = $this->option('company') ?: TallySyncState::query()->orderByDesc('last_synced_at')->value('company_name')
             ?? TallyMaster::query()->value('company_name');
@@ -27,24 +32,31 @@ class SyncTallyProducts extends Command
         }
 
         $commit = (bool) $this->option('commit');
-        $result = $products->sync($company, $commit);
+        $result = $catalog->sync($company, $commit);
 
         $this->table(['Metric', 'Count'], [
-            ['Tally stock items matched to a product', $result['matched']],
-            ['  linked for the first time', $result['linked']],
-            ['  products that change', $result['changed']],
-            ['  made inactive (gone from Tally)', $result['deactivated']],
-            ['  made active again', $result['reactivated']],
-            ['Several products share the name (skipped)', count($result['ambiguous'])],
-            ['No product with this name (not created)', count($result['unmatched'])],
+            ['Units created', $result['units']['created']],
+            ['Units changed', $result['units']['updated']],
+            ['Unit codes another unit already holds (left as they are)', count($result['units']['code_conflicts'])],
+            ['Categories created', $result['categories']['created']],
+            ['Categories changed', $result['categories']['updated']],
+            ['Products created', $result['products']['created']],
+            ['Products changed', $result['products']['updated']],
+            ['  made inactive (gone from Tally)', $result['products']['deactivated']],
+            ['  made active again', $result['products']['reactivated']],
+            ['Part numbers another product already holds (left empty)', count($result['products']['part_no_conflicts'])],
         ]);
 
         foreach ($result['changes'] as $line) {
             $this->line("  $line");
         }
 
-        if ($result['unmatched'] !== []) {
-            $this->warn('Not in the ERP (first 10): '.implode(' | ', array_slice($result['unmatched'], 0, 10)));
+        if ($result['units']['code_conflicts'] !== []) {
+            $this->warn('Unit code taken: '.implode(' | ', $result['units']['code_conflicts']));
+        }
+
+        if ($result['products']['part_no_conflicts'] !== []) {
+            $this->warn('Part number taken: '.implode(' | ', array_slice($result['products']['part_no_conflicts'], 0, 10)));
         }
 
         $commit ? $this->info('Written.') : $this->warn('Dry run only. Re-run with --commit to write these changes.');

@@ -9,7 +9,17 @@ class UnitOfMeasure extends Model
 {
     protected $table = 'units_of_measure';
 
-    protected $fillable = ['code', 'name', 'base_unit_id', 'conversion_factor'];
+    protected $fillable = ['tally_guid', 'code', 'name', 'base_unit_id', 'conversion_factor'];
+
+    /**
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'conversion_factor' => 'decimal:6',
+        ];
+    }
 
     /**
      * @return BelongsTo<UnitOfMeasure, $this>

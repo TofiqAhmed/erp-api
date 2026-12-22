@@ -10,7 +10,7 @@ use App\Modules\TallySync\Http\Requests\PresenceTallyVouchersRequest;
 use App\Modules\TallySync\Models\TallySyncEvent;
 use App\Modules\TallySync\Models\TallySyncState;
 use App\Modules\TallySync\Models\TallyVoucher;
-use App\Modules\TallySync\Services\TallyProductSyncService;
+use App\Modules\TallySync\Services\TallyCatalogSyncService;
 use App\Modules\TallySync\Services\TallySyncIngestService;
 use App\Modules\TallySync\Services\TallySyncPresenceService;
 use Carbon\Carbon;
@@ -22,10 +22,15 @@ class TallySyncController extends Controller
 {
     public const STREAM_AGENT = 'agent';
 
+    /**
+     * Tally masters the ERP catalogue (units, categories, products) is built from.
+     */
+    public const CATALOG_ENTITIES = ['unit', 'stock_group', 'stock_item'];
+
     public function __construct(
         private readonly TallySyncIngestService $ingest,
         private readonly TallySyncPresenceService $presence,
-        private readonly TallyProductSyncService $products,
+        private readonly TallyCatalogSyncService $catalog,
     ) {}
 
     /**
@@ -59,8 +64,9 @@ class TallySyncController extends Controller
 
         $result = $this->ingest->ingestMasters($data['batch_uuid'], $data['company_name'], $data['entity'], $data['records']);
 
-        if ($data['entity'] === 'stock_item' && $result['status'] === 'applied' && config('tally-sync.sync_products')) {
-            $this->products->sync($data['company_name'], true, array_column($data['records'], 'guid'));
+        if ($result['status'] === 'applied' && in_array($data['entity'], self::CATALOG_ENTITIES, true)) {
+            // A renamed unit or group can change every product, so those resync all items.
+            $this->catalog->sync($data['company_name'], true, $data['entity'] === 'stock_item' ? array_column($data['records'], 'guid') : null);
         }
 
         return response()->json($result);
@@ -92,8 +98,8 @@ class TallySyncController extends Controller
 
         $result = $this->presence->markMasters($data['company_name'], $data['entity'], $data['guids']);
 
-        if ($result !== null && $data['entity'] === 'stock_item' && config('tally-sync.sync_products')) {
-            $this->products->sync($data['company_name'], true);
+        if ($result !== null && in_array($data['entity'], self::CATALOG_ENTITIES, true)) {
+            $this->catalog->sync($data['company_name'], true);
         }
 
         return $this->presenceResponse($result);

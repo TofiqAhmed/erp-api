@@ -3,25 +3,22 @@
 namespace App\Modules\Procurement\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
-use App\Modules\Procurement\Http\Requests\ImportProductsRequest;
-use App\Modules\Procurement\Http\Requests\StoreProductRequest;
 use App\Modules\Procurement\Http\Requests\UpdateProductRequest;
 use App\Modules\Procurement\Http\Resources\ProductResource;
 use App\Modules\Procurement\Models\Product;
 use App\Modules\Procurement\Models\ProductCategory;
-use App\Modules\Procurement\Services\ProductStockItemImportService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use PhpOffice\PhpSpreadsheet\Spreadsheet;
-use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Spatie\QueryBuilder\AllowedFilter;
 use Spatie\QueryBuilder\QueryBuilder;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
+/**
+ * Products come from Tally stock items (see TallyCatalogSyncService), so they
+ * are neither created nor deleted here, and only the fields Tally does not
+ * hold can be edited.
+ */
 class ProductController extends Controller
 {
-    public function __construct(private ProductStockItemImportService $importer) {}
-
     public function index(Request $request): JsonResponse
     {
         abort_unless($request->user()->can('products.view'), 403);
@@ -33,34 +30,6 @@ class ProductController extends Controller
             ->paginate($request->integer('per_page', 50));
 
         return ProductResource::collection($products)->response();
-    }
-
-    /**
-     * Every id matching the current filters, for "select all" across pages.
-     */
-    public function ids(Request $request): JsonResponse
-    {
-        abort_unless($request->user()->can('products.manage'), 403);
-
-        return response()->json(['data' => $this->filteredProducts()->pluck('products.id')]);
-    }
-
-    /**
-     * Move many products to one category at once.
-     */
-    public function assignCategory(Request $request): JsonResponse
-    {
-        abort_unless($request->user()->can('products.manage'), 403);
-
-        $data = $request->validate([
-            'category_id' => ['required', 'integer', 'exists:product_categories,id'],
-            'product_ids' => ['required', 'array', 'min:1', 'max:10000'],
-            'product_ids.*' => ['integer', 'distinct'],
-        ]);
-
-        $updated = Product::query()->whereKey($data['product_ids'])->update(['category_id' => $data['category_id']]);
-
-        return response()->json(['updated' => $updated]);
     }
 
     /**
@@ -103,54 +72,10 @@ class ProductController extends Controller
         return (new ProductResource($product->load(['category', 'defaultUom', 'weightUom'])))->response();
     }
 
-    public function store(StoreProductRequest $request): JsonResponse
-    {
-        $product = Product::create($request->validated());
-
-        return (new ProductResource($product->load(['category', 'defaultUom', 'weightUom'])))->response()->setStatusCode(201);
-    }
-
     public function update(UpdateProductRequest $request, Product $product): JsonResponse
     {
         $product->update($request->validated());
 
         return (new ProductResource($product->load(['category', 'defaultUom', 'weightUom'])))->response();
-    }
-
-    public function destroy(Product $product): JsonResponse
-    {
-        abort_unless(request()->user()->can('products.manage'), 403);
-
-        $product->delete();
-
-        return response()->json(status: 204);
-    }
-
-    public function import(ImportProductsRequest $request): JsonResponse
-    {
-        $result = $this->importer->import(
-            $request->file('file')->getRealPath(),
-            commit: $request->boolean('commit'),
-        );
-
-        return response()->json($result);
-    }
-
-    public function importSample(Request $request): StreamedResponse
-    {
-        abort_unless($request->user()->can('products.manage'), 403);
-
-        $spreadsheet = new Spreadsheet;
-        $sheet = $spreadsheet->getActiveSheet();
-        $sheet->fromArray(['Name of Item', 'Under', 'Units', 'per'], null, 'A1');
-        $sheet->fromArray(['10 KG BAISAN POWDER (901503)', 'Lentils', 'Bag', 'Bag'], null, 'A2');
-
-        $writer = new Xlsx($spreadsheet);
-
-        return response()->streamDownload(function () use ($writer): void {
-            $writer->save('php://output');
-        }, 'product-import-sample.xlsx', [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        ]);
     }
 }
