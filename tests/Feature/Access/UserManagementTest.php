@@ -177,4 +177,20 @@ class UserManagementTest extends TestCase
 
         $this->postJson('/api/v1/users', $this->payload())->assertForbidden();
     }
+
+    public function test_a_user_can_hold_several_roles(): void
+    {
+        Role::findOrCreate('Inventory Counter', 'web');
+        Sanctum::actingAs($this->userManager());
+
+        $id = $this->postJson('/api/v1/users', $this->payload(['role' => null, 'roles' => ['Data Entry Operator', 'Inventory Counter']]))
+            ->assertCreated()
+            ->assertJsonPath('data.roles', ['Data Entry Operator', 'Inventory Counter'])
+            ->json('data.id');
+
+        $this->putJson("/api/v1/users/{$id}", ['roles' => ['Inventory Counter']])->assertOk()->assertJsonPath('data.roles', ['Inventory Counter']);
+        $this->putJson("/api/v1/users/{$id}", ['roles' => []])->assertUnprocessable();
+        $this->putJson("/api/v1/users/{$id}", ['roles' => ['Super Admin']])->assertUnprocessable();
+        $this->putJson("/api/v1/users/{$id}", ['name' => 'Sara'])->assertOk()->assertJsonPath('data.roles', ['Inventory Counter']);
+    }
 }

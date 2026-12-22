@@ -10,6 +10,8 @@ use App\Modules\TallySync\Models\TallySyncState;
 use App\Modules\TallySync\Models\TallyVoucher;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Tally keeps no employee records for this company, only ledgers per person:
@@ -23,6 +25,8 @@ use Illuminate\Support\Collection;
  */
 class TallyEmployeeLedgerService
 {
+    public function __construct(private readonly TallyEmployeeMatcher $matcher) {}
+
     /**
      * The company the agent reports for: the one heard from last.
      */
@@ -33,17 +37,16 @@ class TallyEmployeeLedgerService
     }
 
     /**
-     * Link each employee ledger nobody has linked or unlinked yet to the one
-     * employee whose name it carries. A name two employees share is skipped.
+     * Link each employee ledger nobody has linked or unlinked yet to the
+     * employee it is surely for (see TallyEmployeeMatcher::sureMatch). The
+     * rest are left for HR to settle on the Tally employees screen.
      *
      * @return array{linked: int, already: int, unmatched: list<string>, ambiguous: list<string>}
      */
     public function link(string $companyName, bool $commit): array
     {
         $decided = TallyEmployeeLedger::query()->pluck('tally_guid')->flip();
-
-        $employeesByName = Employee::query()->get(['id', 'name'])
-            ->groupBy(fn (Employee $employee): string => $this->personKey($employee->name));
+        $employees = Employee::query()->get(['id', 'name']);
 
         $result = ['linked' => 0, 'already' => 0, 'unmatched' => [], 'ambiguous' => []];
 
@@ -54,16 +57,12 @@ class TallyEmployeeLedgerService
                 continue;
             }
 
-            $matches = $employeesByName->get($this->personKey($ledger->name)) ?? collect();
+            $employee = $this->matcher->sureMatch($ledger->name, $employees);
 
-            if ($matches->count() > 1) {
-                $result['ambiguous'][] = $ledger->name;
-
-                continue;
-            }
-
-            if ($matches->isEmpty()) {
-                $result['unmatched'][] = $ledger->name;
+            if ($employee === null) {
+                $this->matcher->candidates($ledger->name, $employees) === []
+                    ? $result['unmatched'][] = $ledger->name
+                    : $result['ambiguous'][] = $ledger->name;
 
                 continue;
             }
@@ -71,7 +70,7 @@ class TallyEmployeeLedgerService
             $result['linked']++;
 
             if ($commit) {
-                TallyEmployeeLedger::query()->create(['tally_guid' => $ledger->guid, 'employee_id' => $matches->first()->id]);
+                TallyEmployeeLedger::query()->create(['tally_guid' => $ledger->guid, 'employee_id' => $employee->id]);
             }
         }
 
@@ -121,6 +120,98 @@ class TallyEmployeeLedgerService
     }
 
     /**
+     * Every employee ledger in Tally with its balance and who it belongs to,
+     * for HR to settle: linked to an employee, marked as no employee's (a
+     * general ledger such as "Salary Payables"), or still open, with the
+     * employees it may be for. Only the given employees are named; a ledger
+     * linked to anyone else shows as linked with no employee.
+     *
+     * @param  Collection<int, Employee>  $employees  the employees the user can see
+     * @return array{company_name: ?string, ledgers: list<array<string, mixed>>, employees_without_ledgers: list<array<string, mixed>>}
+     */
+    public function review(Collection $employees): array
+    {
+        $companyName = $this->company();
+
+        if ($companyName === null) {
+            return ['company_name' => null, 'ledgers' => [], 'employees_without_ledgers' => []];
+        }
+
+        $ledgers = $this->ledgers($companyName)->where('deleted_in_tally', false)->orderBy('name')->get();
+        $links = TallyEmployeeLedger::query()->whereIn('tally_guid', $ledgers->pluck('guid'))->get()->keyBy('tally_guid');
+        $movements = $this->movements($companyName, $ledgers->pluck('name'));
+        $byId = $employees->keyBy('id');
+        $person = fn (Employee $employee): array => ['id' => $employee->id, 'name' => $employee->name, 'employee_code' => $employee->employee_code];
+
+        $rows = $ledgers->map(function (TallyMaster $ledger) use ($links, $movements, $byId, $employees, $person): array {
+            $link = $links->get($ledger->guid);
+            $status = match (true) {
+                $link === null => 'open',
+                $link->employee_id === null => 'not_employee',
+                default => 'linked',
+            };
+
+            return [
+                'tally_guid' => $ledger->guid,
+                'name' => $ledger->name,
+                'person' => $this->matcher->personKey($ledger->name),
+                'group' => $ledger->parent,
+                'kind' => $this->kindOf($ledger->parent),
+                'balance' => $this->money($this->units((string) ($ledger->opening_balance ?? '0')) + $this->units($movements[mb_strtoupper($ledger->name)] ?? '0')),
+                'status' => $status,
+                'linked_by_hand' => (bool) $link?->linked_by_hand,
+                'employee' => $status === 'linked' && $byId->has($link->employee_id) ? $person($byId[$link->employee_id]) : null,
+                'suggestions' => $status === 'open'
+                    ? array_map(fn (array $candidate): array => ['employee' => $person($candidate['employee']), 'strength' => $candidate['strength']],
+                        array_slice($this->matcher->candidates($ledger->name, $employees), 0, 3))
+                    : [],
+            ];
+        });
+
+        $held = $links->pluck('employee_id')->filter()->flip();
+
+        return [
+            'company_name' => $companyName,
+            'ledgers' => $rows->values()->all(),
+            'employees_without_ledgers' => $employees->reject(fn (Employee $employee): bool => $held->has($employee->id))
+                ->sortBy('name')->map($person)->values()->all(),
+        ];
+    }
+
+    /**
+     * Settles employee ledgers: each to an employee, or to no employee
+     * (null) so the name matching leaves it be. Every one is checked first;
+     * nothing is written if any guid is not an employee ledger.
+     *
+     * @param  array<string, ?int>  $employeeIdsByGuid
+     */
+    public function settle(array $employeeIdsByGuid): void
+    {
+        $companyName = $this->company();
+        $known = $companyName === null ? collect() : $this->ledgers($companyName)->whereIn('guid', array_keys($employeeIdsByGuid))->pluck('guid')->flip();
+
+        foreach (array_keys($employeeIdsByGuid) as $guid) {
+            if (! $known->has($guid)) {
+                throw ValidationException::withMessages(['links' => "\"$guid\" is not one of the Tally employee ledgers."]);
+            }
+        }
+
+        DB::transaction(function () use ($employeeIdsByGuid): void {
+            foreach ($employeeIdsByGuid as $guid => $employeeId) {
+                TallyEmployeeLedger::query()->updateOrCreate(['tally_guid' => $guid], ['employee_id' => $employeeId, 'linked_by_hand' => true]);
+            }
+        });
+    }
+
+    /**
+     * Forgets what was decided for a ledger, so it is open again.
+     */
+    public function reopen(string $guid): void
+    {
+        TallyEmployeeLedger::query()->where('tally_guid', $guid)->delete();
+    }
+
+    /**
      * Employee ledgers no employee holds, to link one by hand.
      *
      * @return list<array{tally_guid: string, name: string, group: ?string, kind: ?string}>
@@ -154,21 +245,6 @@ class TallyEmployeeLedgerService
         $companyName = $this->company();
 
         return $companyName !== null && $this->ledgers($companyName)->where('guid', $guid)->exists();
-    }
-
-    /**
-     * The name of the person a ledger or employee is, as compared: no
-     * "End of Service -" in front, no "(Loan A/c)" behind, no Mr./Mrs.,
-     * single spaces, upper case.
-     */
-    public function personKey(string $name): string
-    {
-        $name = html_entity_decode($name, ENT_QUOTES | ENT_HTML5);
-        $name = (string) preg_replace('/^\s*end\s+of\s+service\s*-\s*/i', '', $name);
-        $name = (string) preg_replace('/\s*\([^)]*\)\s*$/', '', $name);
-        $name = (string) preg_replace('/^\s*(?:mrs|mr|ms|miss|dr|eng)(?:\.\s*|\s+)/i', '', $name);
-
-        return mb_strtoupper(trim((string) preg_replace('/\s+/', ' ', $name)));
     }
 
     /**

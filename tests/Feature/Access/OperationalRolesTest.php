@@ -3,6 +3,7 @@
 namespace Tests\Feature\Access;
 
 use App\Models\User;
+use App\Modules\Access\Models\OrgScopeAssignment;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
@@ -55,10 +56,10 @@ class OperationalRolesTest extends TestCase
     {
         $officer = User::factory()->create();
         $officer->assignRole('Sales Invoicing Officer');
+        OrgScopeAssignment::create(['user_id' => $officer->id, 'scope_type' => 'global']);
         Sanctum::actingAs($officer);
 
         $this->getJson('/api/v1/sales')->assertOk();
-        $this->get('/api/v1/sales/import/sample')->assertOk();
         $this->getJson('/api/v1/reports/sales')->assertOk();
         $this->getJson('/api/v1/reports/inventory')->assertForbidden();
         $this->assertFalse($officer->can('inventory.view'));

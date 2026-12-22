@@ -1,0 +1,247 @@
+<?php
+
+namespace App\Modules\TallySync\Services;
+
+use App\Modules\TallySync\Models\TallyMaster;
+use App\Modules\TallySync\Models\TallySale;
+use App\Modules\TallySync\Models\TallyStockLine;
+use App\Modules\TallySync\Models\TallyVoucher;
+use Illuminate\Support\Collection;
+
+/**
+ * Keeps two narrow tables in step with the vouchers, so stock and sales can
+ * be summed without opening each voucher's JSON:
+ *
+ * - tally_stock_lines: the item lines of invoices, returns and purchases,
+ *   both sides of a stock journal and the quantities of a physical count;
+ * - tally_sales: one row per sales invoice and sales return.
+ *
+ * Only a voucher that stands in Tally's books writes anything: a cancelled,
+ * deleted or optional one does not, and nor do orders and memoranda, which
+ * move no stock. Rewriting a voucher first removes what it wrote before.
+ */
+class TallyStockAndSalesWriter
+{
+    /**
+     * Tally base types whose vouchers do not move stock.
+     */
+    public const NON_STOCK_TYPES = [
+        'Purchase Order', 'Sales Order', 'Job Work In Order', 'Job Work Out Order', 'Memorandum', 'Attendance', 'Payroll',
+    ];
+
+    public const PHYSICAL_STOCK = 'Physical Stock';
+
+    /**
+     * The voucher columns rewrite() reads.
+     */
+    public const COLUMNS = [
+        'id', 'company_name', 'voucher_type', 'voucher_number', 'voucher_date', 'party_ledger', 'amount',
+        'is_cancelled', 'deleted_in_tally', 'payload',
+    ];
+
+    private const NUMBER = '/-?\d[\d,]*(?:\.\d+)?/';
+
+    /**
+     * @var array<string, array<string, string>> base type by voucher type, per company
+     */
+    private array $baseTypes = [];
+
+    /**
+     * Replace what these vouchers wrote with what they hold now.
+     *
+     * @param  Collection<int, TallyVoucher>  $vouchers  With the COLUMNS
+     */
+    public function rewrite(Collection $vouchers): void
+    {
+        if ($vouchers->isEmpty()) {
+            return;
+        }
+
+        TallyStockLine::query()->whereIn('tally_voucher_id', $vouchers->modelKeys())->delete();
+        TallySale::query()->whereIn('tally_voucher_id', $vouchers->modelKeys())->delete();
+
+        $lines = [];
+        $sales = [];
+
+        foreach ($vouchers as $voucher) {
+            $payload = $voucher->payload ?? [];
+
+            if ($voucher->is_cancelled || $voucher->deleted_in_tally || ! empty($payload['is_optional'])) {
+                continue;
+            }
+
+            $baseType = $this->baseType($voucher->company_name, $voucher->voucher_type);
+            $kind = array_search($baseType, TallySale::BASE_TYPES, true);
+            $stockLines = in_array($baseType, self::NON_STOCK_TYPES, true) ? [] : $this->linesOf($payload, $baseType === self::PHYSICAL_STOCK);
+
+            foreach ($stockLines as $line) {
+                $lines[] = [
+                    'tally_voucher_id' => $voucher->id,
+                    'company_name' => $voucher->company_name,
+                    'voucher_date' => $voucher->voucher_date->toDateString(),
+                    'voucher_type' => $voucher->voucher_type,
+                    'base_type' => $baseType,
+                    'is_physical_count' => $baseType === self::PHYSICAL_STOCK,
+                    ...$line,
+                ];
+            }
+
+            if ($kind !== false) {
+                $party = $payload['details']['partyname'] ?? null;
+                $sales[] = [
+                    'tally_voucher_id' => $voucher->id,
+                    'company_name' => $voucher->company_name,
+                    'voucher_date' => $voucher->voucher_date->toDateString(),
+                    'voucher_type' => $voucher->voucher_type,
+                    'kind' => $kind,
+                    'voucher_number' => $voucher->voucher_number,
+                    'party' => is_string($party) && trim($party) !== '' ? mb_substr(trim($party), 0, 255) : $voucher->party_ledger,
+                    'party_ledger' => $voucher->party_ledger,
+                    'amount' => abs((float) $voucher->amount),
+                    'vat' => $this->ledgerAmount($payload, 'VAT'),
+                    'items' => count($stockLines),
+                ];
+            }
+        }
+
+        foreach (array_chunk($lines, 500) as $chunk) {
+            TallyStockLine::query()->insert($chunk);
+        }
+
+        foreach (array_chunk($sales, 500) as $chunk) {
+            TallySale::query()->insert($chunk);
+        }
+    }
+
+    /**
+     * What the voucher posts to one ledger, without its sign.
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    public function ledgerAmount(array $payload, string $ledgerName): ?float
+    {
+        foreach ($payload['ledger_entries'] ?? [] as $entry) {
+            if (strcasecmp(trim((string) ($entry['ledger_name'] ?? '')), $ledgerName) === 0 && is_numeric($entry['amount_raw'] ?? null)) {
+                return abs((float) $entry['amount_raw']);
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The Tally type a voucher type is made from, as its master records it.
+     */
+    public function baseType(string $companyName, string $voucherType): string
+    {
+        $this->baseTypes[$companyName] ??= TallyMaster::query()
+            ->where('company_name', $companyName)
+            ->where('entity', 'voucher_type')
+            ->pluck('parent', 'name')
+            ->filter()
+            ->all();
+
+        return $this->baseTypes[$companyName][$voucherType] ?? $voucherType;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     * @return list<array{stock_item: string, godown: string|null, qty: string, unit: string|null, rate: string|null, amount: string|null}>
+     */
+    private function linesOf(array $payload, bool $isPhysicalCount): array
+    {
+        $entries = [];
+
+        foreach ($payload['inventory_entries'] ?? [] as $entry) {
+            $entries[] = [
+                'item' => $entry['stock_item'] ?? null,
+                'qty' => $entry['actual_qty_raw'] ?? $entry['billed_qty_raw'] ?? null,
+                'rate' => $entry['rate_raw'] ?? null,
+                'amount' => $entry['amount_raw'] ?? null,
+                'inward' => (bool) ($entry['is_deemed_positive'] ?? false),
+                'godown' => $entry['batches'][0]['godown'] ?? null,
+            ];
+        }
+
+        // A stock journal's two sides come in the voucher's details.
+        foreach (['inventoryentriesin', 'inventoryentriesout'] as $side) {
+            foreach ($this->list($payload['details'][$side] ?? []) as $entry) {
+                $batches = $this->list($entry['batchallocations'] ?? []);
+                $entries[] = [
+                    'item' => $entry['stockitemname'] ?? null,
+                    'qty' => $entry['actualqty'] ?? $entry['billedqty'] ?? null,
+                    'rate' => $entry['rate'] ?? null,
+                    'amount' => $entry['amount'] ?? null,
+                    'inward' => ($entry['isdeemedpositive'] ?? 'No') === 'Yes',
+                    'godown' => $batches[0]['godownname'] ?? null,
+                ];
+            }
+        }
+
+        $lines = [];
+
+        foreach ($entries as $entry) {
+            $item = trim((string) $entry['item']);
+            [$qty, $unit] = $this->quantity($entry['qty']);
+
+            if ($item === '' || $qty === null) {
+                continue;
+            }
+
+            $amount = $this->number($entry['amount']);
+
+            $lines[] = [
+                'stock_item' => $item,
+                'godown' => is_string($entry['godown']) && trim($entry['godown']) !== '' ? trim($entry['godown']) : null,
+                'qty' => $isPhysicalCount ? $qty : $this->signed($qty, $entry['inward']),
+                'unit' => $unit,
+                'rate' => $this->number($entry['rate']),
+                'amount' => $amount === null ? null : ltrim($amount, '-'),
+            ];
+        }
+
+        return $lines;
+    }
+
+    /**
+     * "5.00 Bag" or "37.00 Bag = 555.000 Kg": the first quantity and its unit.
+     *
+     * @return array{0: string|null, 1: string|null}
+     */
+    private function quantity(mixed $raw): array
+    {
+        if (! is_string($raw) || preg_match('/^\s*(-?\d[\d,]*(?:\.\d+)?)\s*([^=]*)/', $raw, $matches) !== 1) {
+            return [null, null];
+        }
+
+        $unit = trim($matches[2]);
+
+        return [str_replace(',', '', $matches[1]), $unit === '' ? null : $unit];
+    }
+
+    private function signed(string $qty, bool $inward): string
+    {
+        $magnitude = ltrim($qty, '-');
+
+        return $inward ? $magnitude : '-'.$magnitude;
+    }
+
+    private function number(mixed $raw): ?string
+    {
+        return is_string($raw) && preg_match(self::NUMBER, $raw, $matches) === 1 ? str_replace(',', '', $matches[0]) : null;
+    }
+
+    /**
+     * Tally sends a single child as an object and several as a list.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function list(mixed $value): array
+    {
+        if (! is_array($value) || $value === []) {
+            return [];
+        }
+
+        return array_is_list($value) ? array_values(array_filter($value, 'is_array')) : [$value];
+    }
+}

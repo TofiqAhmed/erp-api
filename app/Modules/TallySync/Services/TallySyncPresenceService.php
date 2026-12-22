@@ -5,6 +5,7 @@ namespace App\Modules\TallySync\Services;
 use App\Modules\TallySync\Models\TallyMaster;
 use App\Modules\TallySync\Models\TallyVoucher;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 
 /**
  * Tally never says what was deleted, so the agent sends the full list of
@@ -13,15 +14,21 @@ use Illuminate\Database\Eloquent\Builder;
  */
 class TallySyncPresenceService
 {
+    public function __construct(private readonly TallyStockAndSalesWriter $stockAndSales) {}
+
     /**
      * @param  list<string>  $guids
      * @return array{marked_deleted: int, restored: int, existing: int}|null null when the list is empty but rows exist
      */
     public function markVouchers(string $companyName, string $date, array $guids): ?array
     {
+        // A voucher found deleted, or back again, changes stock and sales at once.
         return $this->mark(
             TallyVoucher::query()->where('company_name', $companyName)->whereDate('voucher_date', $date),
             $guids,
+            fn (array $changed) => $this->stockAndSales->rewrite(
+                TallyVoucher::query()->whereIn('guid', $changed)->get(TallyStockAndSalesWriter::COLUMNS),
+            ),
         );
     }
 
@@ -40,9 +47,10 @@ class TallySyncPresenceService
     /**
      * @param  Builder<TallyVoucher>|Builder<TallyMaster>  $scope
      * @param  list<string>  $guids
+     * @param  (callable(list<string>): void)|null  $afterChange  Given the GUIDs flagged or restored
      * @return array{marked_deleted: int, restored: int, existing: int}|null
      */
-    private function mark(Builder $scope, array $guids): ?array
+    private function mark(Builder $scope, array $guids, ?callable $afterChange = null): ?array
     {
         $held = (clone $scope)->pluck('deleted_in_tally', 'guid');
 
@@ -61,6 +69,10 @@ class TallySyncPresenceService
         }
         foreach (array_chunk($toRestore, 500) as $chunk) {
             (clone $scope)->whereIn('guid', $chunk)->update(['deleted_in_tally' => false]);
+        }
+
+        if ($afterChange !== null) {
+            Collection::make([...$toDelete, ...$toRestore])->chunk(500)->each(fn (Collection $chunk) => $afterChange($chunk->values()->all()));
         }
 
         return ['marked_deleted' => count($toDelete), 'restored' => count($toRestore), 'existing' => $held->count()];

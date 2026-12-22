@@ -97,6 +97,20 @@ class BranchRolePermissionTest extends TestCase
         $this->assertTrue($riyadhOfficer->fresh()->can('products.manage'));
     }
 
+    public function test_the_default_list_names_the_branches_a_change_there_does_not_reach(): void
+    {
+        Sanctum::actingAs($this->superAdmin);
+        $this->putJson($this->url(), ['branch_id' => $this->riyadh->id, 'permissions' => []])->assertOk();
+
+        $officer = collect($this->getJson('/api/v1/roles')->assertOk()->json('data'))->firstWhere('name', 'Officer');
+        $this->assertSame([['id' => $this->riyadh->id, 'name' => 'Riyadh']], $officer['custom_branches']);
+        $this->assertSame(0, $officer['users_count']);
+
+        $this->officerIn($this->jeddah);
+        $officer = collect($this->getJson('/api/v1/roles')->json('data'))->firstWhere('name', 'Officer');
+        $this->assertSame(1, $officer['users_count']);
+    }
+
     public function test_only_a_super_admin_can_change_permissions_and_never_their_own_role(): void
     {
         $manager = User::factory()->create();

@@ -237,4 +237,94 @@ class TallyEmployeeLedgerTest extends TestCase
         $this->actingAsHr($this->jeddah);
         $this->getJson("/api/v1/hr/employees/{$other->id}/tally-ledgers")->assertNotFound();
     }
+
+    public function test_short_and_differently_spelt_tally_names_link_to_the_full_hr_name(): void
+    {
+        $hassan = $this->employee('HASSAN RASHID RASHID AHMED');
+        $saif = $this->employee('SAIF ULLAH ABDUL AZIZ');
+        $wahid = $this->employee('WAHID BAKHSH KHAIR MUHAMMAD');
+        $this->employee('MUHAMMAD KHAN ABDUL AZIZ');
+        $this->employee('MUHAMMAD RESALAT KHAN MUNAWAR KHAN');
+        $this->ledger('l-1', 'End of Service - Mr. Hassan Rashid', 'Employees EOSB');
+        $this->ledger('l-2', 'Saifullah Abdul Aziz ( Loan A/c )', 'Employees');
+        $this->ledger('l-3', 'Wahid Baksh Khair Muhammed ( Loan A/c )', 'Employees');
+        // Opens one name and runs through another, so it is not sure.
+        $this->ledger('l-4', 'Muhammed Khan (Loan A/c)', 'Employees');
+        // Only a common first name.
+        $this->ledger('l-5', 'Mohammad Abbas', 'Employees Payables');
+
+        $this->artisan('tally-sync:link-employees', ['--commit' => true])->assertSuccessful();
+
+        $this->assertSame(['l-1' => $hassan->id, 'l-2' => $saif->id, 'l-3' => $wahid->id],
+            TallyEmployeeLedger::query()->orderBy('tally_guid')->pluck('employee_id', 'tally_guid')->all());
+    }
+
+    public function test_the_review_lists_every_ledger_with_its_status_and_suggestions(): void
+    {
+        $bilal = $this->employee('BILAL AHMED MEMON');
+        $this->employee('NEW STARTER');
+        $this->ledger('l-1', 'Bilal Ahmed Memon', 'Employees Payables', '250.00');
+        $this->ledger('l-2', 'Bilal Memon (Loan A/C)', 'Employees', '-100.00');
+        $this->ledger('l-3', 'Salary Payables', 'Employees Payables');
+        $this->artisan('tally-sync:link-employees', ['--commit' => true])->assertSuccessful();
+        $this->actingAsHr();
+
+        $rows = collect($this->getJson('/api/v1/hr/tally-ledgers')->assertOk()->json('data.ledgers'))->keyBy('tally_guid');
+
+        $this->assertSame(['linked', 'open', 'open'], $rows->pluck('status')->values()->all());
+        $this->assertSame($bilal->id, $rows['l-1']['employee']['id']);
+        $this->assertSame('250.00', $rows['l-1']['balance']);
+        $this->assertSame([['employee' => ['id' => $bilal->id, 'name' => 'BILAL AHMED MEMON', 'employee_code' => $bilal->employee_code], 'strength' => 'likely']], $rows['l-2']['suggestions']);
+        $this->assertSame([], $rows['l-3']['suggestions']);
+        $this->assertSame(['NEW STARTER'], collect($this->getJson('/api/v1/hr/tally-ledgers')->json('data.employees_without_ledgers'))->pluck('name')->all());
+    }
+
+    public function test_hr_links_marks_and_reopens_ledgers_in_one_place(): void
+    {
+        $bilal = $this->employee('BILAL AHMED MEMON');
+        $this->ledger('l-2', 'Bilal Memon (Loan A/C)', 'Employees');
+        $this->ledger('l-3', 'Salary Payables', 'Employees Payables');
+        $this->ledger('l-x', 'A Customer', 'Sundry Debtors');
+        $this->actingAsHr();
+
+        $this->putJson('/api/v1/hr/tally-ledgers', ['links' => [['tally_guid' => 'l-x', 'employee_id' => $bilal->id]]])->assertUnprocessable();
+        $this->assertDatabaseCount('tally_employee_ledgers', 0);
+
+        $this->putJson('/api/v1/hr/tally-ledgers', ['links' => [
+            ['tally_guid' => 'l-2', 'employee_id' => $bilal->id],
+            ['tally_guid' => 'l-3', 'employee_id' => null],
+        ]])->assertOk()->assertJsonPath('data.ledgers.0.status', 'linked')->assertJsonPath('data.ledgers.1.status', 'not_employee');
+
+        // A "not an employee" ledger is left alone by the name matching.
+        $this->artisan('tally-sync:link-employees', ['--commit' => true])->assertSuccessful();
+        $this->assertNull(TallyEmployeeLedger::query()->where('tally_guid', 'l-3')->value('employee_id'));
+        $this->getJson("/api/v1/hr/employees/{$bilal->id}/tally-ledgers")->assertJsonCount(1, 'data.ledgers');
+
+        $this->deleteJson('/api/v1/hr/tally-ledgers/l-2')->assertOk()->assertJsonPath('data.ledgers.0.status', 'open');
+    }
+
+    public function test_a_branch_user_links_only_their_own_employees_and_needs_edit_rights(): void
+    {
+        $riyadhOne = $this->employee('RIYADH PERSON', $this->riyadh);
+        $jeddahOne = $this->employee('JEDDAH PERSON');
+        $this->ledger('l-1', 'Riyadh Person', 'Employees');
+        $this->ledger('l-2', 'Jeddah Person', 'Employees');
+        TallyEmployeeLedger::query()->create(['tally_guid' => 'l-1', 'employee_id' => $riyadhOne->id]);
+        $this->actingAsHr($this->jeddah);
+
+        $rows = collect($this->getJson('/api/v1/hr/tally-ledgers')->assertOk()->json('data.ledgers'))->keyBy('tally_guid');
+        $this->assertSame('linked', $rows['l-1']['status']);
+        $this->assertNull($rows['l-1']['employee'], 'an employee of another branch is not named');
+
+        $this->putJson('/api/v1/hr/tally-ledgers', ['links' => [['tally_guid' => 'l-2', 'employee_id' => $riyadhOne->id]]])->assertUnprocessable();
+        $this->putJson('/api/v1/hr/tally-ledgers', ['links' => [['tally_guid' => 'l-1', 'employee_id' => $jeddahOne->id]]])->assertUnprocessable();
+        $this->deleteJson('/api/v1/hr/tally-ledgers/l-1')->assertUnprocessable();
+
+        $viewer = User::factory()->create();
+        $viewer->givePermissionTo('employees.view');
+        OrgScopeAssignment::create(['user_id' => $viewer->id, 'scope_type' => 'global', 'scope_id' => null]);
+        Sanctum::actingAs($viewer);
+        $this->getJson('/api/v1/hr/tally-ledgers')->assertOk();
+        $this->putJson('/api/v1/hr/tally-ledgers', ['links' => [['tally_guid' => 'l-2', 'employee_id' => $jeddahOne->id]]])->assertForbidden();
+    }
 }

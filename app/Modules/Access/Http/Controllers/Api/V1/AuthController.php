@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Modules\Access\Http\Requests\LoginRequest;
 use App\Modules\Access\Http\Requests\UpdateProfileRequest;
+use App\Modules\Access\Models\LoginEvent;
+use App\Modules\Access\Services\LoginRecorder;
 use App\Modules\Access\Services\PermissionResolver;
 use App\Modules\Access\Services\ScopeResolver;
 use Illuminate\Auth\Events\Lockout;
@@ -19,12 +21,13 @@ use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
-    public function login(LoginRequest $request, ScopeResolver $scopeResolver): JsonResponse
+    public function login(LoginRequest $request, ScopeResolver $scopeResolver, LoginRecorder $recorder): JsonResponse
     {
         $throttleKey = Str::lower($request->string('email')).'|'.$request->ip();
 
         if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
             event(new Lockout($request));
+            $recorder->record($request, LoginEvent::LOCKED, email: $request->string('email')->toString());
 
             $seconds = RateLimiter::availableIn($throttleKey);
 
@@ -35,6 +38,7 @@ class AuthController extends Controller
 
         if (! Auth::attempt($request->only('email', 'password'), remember: true)) {
             RateLimiter::hit($throttleKey, 60);
+            $recorder->record($request, LoginEvent::FAILED, User::query()->where('email', $request->string('email'))->first(), $request->string('email')->toString());
 
             throw ValidationException::withMessages([
                 'email' => __('auth.failed'),
@@ -42,6 +46,7 @@ class AuthController extends Controller
         }
 
         if ($request->user('web')?->is_active === false) {
+            $recorder->record($request, LoginEvent::BLOCKED, $request->user('web'));
             Auth::guard('web')->logout();
 
             throw ValidationException::withMessages([
@@ -51,15 +56,17 @@ class AuthController extends Controller
 
         RateLimiter::clear($throttleKey);
         $request->session()->regenerate();
-        activity()->causedBy($request->user('web'))->log('logged in');
+        $event = $recorder->record($request, LoginEvent::LOGIN, $request->user('web'));
+        activity()->causedBy($request->user('web'))->withProperties($this->where($event))->log('logged in');
 
         return $this->me($request, $scopeResolver);
     }
 
-    public function logout(Request $request): JsonResponse
+    public function logout(Request $request, LoginRecorder $recorder): JsonResponse
     {
         if ($user = $request->user('web')) {
-            activity()->causedBy($user)->log('logged out');
+            $event = $recorder->record($request, LoginEvent::LOGOUT, $user);
+            activity()->causedBy($user)->withProperties($this->where($event))->log('logged out');
         }
 
         Auth::guard('web')->logout();
@@ -105,5 +112,19 @@ class AuthController extends Controller
         $user->save();
 
         return $this->me($request, $scopeResolver);
+    }
+
+    /**
+     * Where a sign-in came from, for the activity log.
+     *
+     * @return array<string, string>
+     */
+    private function where(LoginEvent $event): array
+    {
+        return array_filter([
+            'ip' => $event->ip_address,
+            'device' => trim(implode(' · ', array_filter([$event->browser, $event->platform, $event->device_type]))),
+            'location' => trim(implode(', ', array_filter([$event->city, $event->country]))),
+        ]);
     }
 }

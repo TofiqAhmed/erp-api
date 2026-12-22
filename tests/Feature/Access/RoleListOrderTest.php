@@ -17,7 +17,7 @@ class RoleListOrderTest extends TestCase
     public function test_roles_list_is_sorted_by_org_hierarchy_not_creation_order(): void
     {
         // In the real dev database, CEO and the operational roles were
-        // added to the catalog in later seeder runs, after Finance Viewer —
+        // added to the catalog in later seeder runs, after the first roles —
         // so by creation/id order they'd sort at the bottom. This confirms
         // the API output follows the intended org hierarchy regardless of
         // the roles table's own insertion order.
@@ -41,6 +41,7 @@ class RoleListOrderTest extends TestCase
             'Warehouse/Logistics Officer',
             'Data Entry Operator',
             'Warehouse Staff',
+            'Inventory Counter',
             'Labour',
             'Sales Executive',
             'Salesman',
@@ -48,7 +49,8 @@ class RoleListOrderTest extends TestCase
             'Cash Officer',
             'Driver',
             'Human Resource',
-            'Finance Viewer',
+            'Executive Accountant',
+            'Accountant',
         ], $names);
     }
 

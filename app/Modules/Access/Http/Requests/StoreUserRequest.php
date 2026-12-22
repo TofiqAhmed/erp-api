@@ -39,7 +39,10 @@ class StoreUserRequest extends FormRequest
             'company_id' => ['nullable', 'integer', 'exists:companies,id'],
             'branch_id' => ['nullable', 'integer', 'exists:branches,id'],
             'is_active' => ['sometimes', 'boolean'],
-            'role' => ['required', 'string', 'exists:roles,name', Rule::notIn($this->user()->rolesNotAssignable())],
+            // One role or several; 'role' is the older single-role form.
+            'role' => ['required_without:roles', 'nullable', 'string', 'exists:roles,name', Rule::notIn($this->user()->rolesNotAssignable())],
+            'roles' => ['required_without:role', 'array', 'min:1', 'max:20'],
+            'roles.*' => ['string', 'distinct', 'exists:roles,name', Rule::notIn($this->user()->rolesNotAssignable())],
             'department_ids' => ['sometimes', 'array'],
             'department_ids.*' => ['integer', 'exists:departments,id'],
             'org_scope' => ['required', 'array'],

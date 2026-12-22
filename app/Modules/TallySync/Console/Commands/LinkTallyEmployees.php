@@ -29,12 +29,12 @@ class LinkTallyEmployees extends Command
         $this->table(['Metric', 'Count'], [
             ['Ledgers linked to an employee now', $result['linked']],
             ['Already linked, or unlinked by hand (left as they are)', $result['already']],
-            ['Several employees share the name (skipped)', count($result['ambiguous'])],
+            ['Not sure who it is (settle on the Tally employees screen)', count($result['ambiguous'])],
             ['No employee with this name', count($result['unmatched'])],
         ]);
 
         if ($result['ambiguous'] !== []) {
-            $this->warn('Shared names: '.implode(' | ', $result['ambiguous']));
+            $this->warn('Not sure: '.implode(' | ', $result['ambiguous']));
         }
 
         if ($result['unmatched'] !== []) {

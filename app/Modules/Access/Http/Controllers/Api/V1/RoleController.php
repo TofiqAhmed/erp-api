@@ -3,9 +3,11 @@
 namespace App\Modules\Access\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Modules\Access\Models\BranchRolePermission;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 
@@ -31,6 +33,7 @@ class RoleController extends Controller
         'Warehouse/Logistics Officer',
         'Data Entry Operator',
         'Warehouse Staff',
+        'Inventory Counter',
         'Labour',
         'Sales Executive',
         'Salesman',
@@ -38,7 +41,8 @@ class RoleController extends Controller
         'Cash Officer',
         'Driver',
         'Human Resource',
-        'Finance Viewer',
+        'Executive Accountant',
+        'Accountant',
     ];
 
     /**
@@ -58,6 +62,22 @@ class RoleController extends Controller
             ? collect()
             : BranchRolePermission::query()->where('branch_id', $branchId)->get()->pluck('permissions', 'role_id');
 
+        // On the default list, the branches whose own list for a role means
+        // a change here does not reach that role's users there.
+        $customBranches = $branchId !== null
+            ? collect()
+            : BranchRolePermission::query()->join('branches', 'branches.id', '=', 'branch_role_permissions.branch_id')
+                ->orderBy('branches.name')
+                ->get(['branch_role_permissions.role_id', 'branches.id', 'branches.name'])
+                ->groupBy('role_id')
+                ->map(fn ($rows) => $rows->map(fn ($row) => ['id' => $row->id, 'name' => $row->name])->values());
+
+        // Users holding each role, counted straight from the pivot table.
+        $userCounts = DB::table(config('permission.table_names.model_has_roles'))
+            ->where('model_type', (new User)->getMorphClass())
+            ->groupBy('role_id')
+            ->pluck(DB::raw('count(*)'), 'role_id');
+
         $roles = Role::query()->with('permissions:id,name')
             ->whereNotIn('name', $request->user()->rolesNotAssignable())
             ->get()
@@ -72,6 +92,8 @@ class RoleController extends Controller
                 'name' => $role->name,
                 'permissions' => $overrides->get($role->id) ?? $role->permissions->pluck('name')->reject(fn (string $name) => str_starts_with($name, 'hr.') || in_array($name, self::REPLACED_PERMISSIONS, true))->values(),
                 'is_custom' => $overrides->has($role->id),
+                'custom_branches' => $customBranches->get($role->id, []),
+                'users_count' => (int) ($userCounts[$role->id] ?? 0),
             ]);
 
         return response()->json(['data' => $roles]);

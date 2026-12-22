@@ -65,7 +65,7 @@ class UserController extends Controller
             'password' => Hash::make($data['password']),
         ]);
 
-        $user->assignRole($data['role']);
+        $user->assignRole($this->rolesFrom($data));
 
         if ($employee !== null) {
             $accounts->link($employee, $user);
@@ -112,7 +112,7 @@ class UserController extends Controller
 
                     $user->fill(['company_id' => $data['company_id'] ?? null, 'branch_id' => $data['branch_id'] ?? null]);
                     $user->forceFill(['invited_at' => now()])->save();
-                    $user->syncRoles([$data['role']]);
+                    $user->syncRoles($this->rolesFrom($data));
                     $user->orgScopeAssignments()->delete();
                     OrgScopeAssignment::create([
                         'user_id' => $user->id,
@@ -155,8 +155,8 @@ class UserController extends Controller
 
         $user->save();
 
-        if (isset($data['role'])) {
-            $user->syncRoles([$data['role']]);
+        if (isset($data['roles']) || isset($data['role'])) {
+            $user->syncRoles($this->rolesFrom($data));
         }
 
         if (isset($data['department_ids'])) {
@@ -204,6 +204,17 @@ class UserController extends Controller
             403,
             'You can only place a user in your own branches.'
         );
+    }
+
+    /**
+     * The roles asked for: the list, or the single role of older clients.
+     *
+     * @param  array<string, mixed>  $data
+     * @return list<string>
+     */
+    private function rolesFrom(array $data): array
+    {
+        return array_values(array_unique($data['roles'] ?? [$data['role']]));
     }
 
     public function destroy(User $user): JsonResponse

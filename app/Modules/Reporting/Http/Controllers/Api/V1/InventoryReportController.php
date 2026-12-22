@@ -3,40 +3,41 @@
 namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
-use App\Modules\Access\Services\ScopeResolver;
-use App\Modules\Inventory\Models\Sale;
-use App\Modules\Inventory\Models\SaleImport;
-use App\Modules\Inventory\Models\StockBatch;
-use App\Modules\Inventory\Models\StockReceipt;
-use App\Modules\Inventory\Models\Warehouse;
+use App\Modules\Inventory\Services\TallyProductLookup;
+use App\Modules\Inventory\Services\TallyStockBalanceService;
 use App\Modules\Procurement\Models\Product;
-use Carbon\Carbon;
+use App\Modules\Procurement\Models\ProductCategory;
+use App\Modules\TallySync\Models\TallySale;
+use App\Modules\TallySync\Models\TallyStockLine;
+use App\Modules\TallySync\Services\TallyCompanyContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 
+/**
+ * Stock health per product from the Tally stock in hand (see
+ * TallyStockBalanceService): what is low, out or negative, how fast it
+ * sells and how many days the stock left will last.
+ *
+ * Tally values most items first-in first-out, which the ERP cannot
+ * reproduce, so the stock value here is an estimate at average cost: the
+ * opening value plus every purchase, over the opening quantity plus every
+ * quantity bought.
+ */
 class InventoryReportController extends Controller
 {
     private const SALES_WINDOW_DAYS = 30;
 
     private const MAX_ROWS = 2000;
 
-    /**
-     * How far back to look for an item's cost in Tally's sales export, which is
-     * the only place a per-unit cost exists (stock-summary syncs carry none).
-     */
-    private const COST_LOOKBACK_DAYS = 180;
-
     private const STOCK_STATUSES = ['OK', 'LOW', 'OUT', 'NEGATIVE'];
 
-    public function __construct(private readonly ScopeResolver $scopeResolver) {}
+    public function __construct(
+        private readonly TallyCompanyContext $context,
+        private readonly TallyStockBalanceService $balances,
+        private readonly TallyProductLookup $products,
+    ) {}
 
-    /**
-     * Stock health per product and warehouse, plus the batches behind it.
-     * Quarantined stock is held back, so it never counts as on hand.
-     *
-     * Scoped to the user's accessible branches through their warehouses.
-     */
     public function __invoke(Request $request): JsonResponse
     {
         abort_unless($request->user()->can('reports.inventory') && $request->user()->can('inventory.view'), 403);
@@ -44,181 +45,127 @@ class InventoryReportController extends Controller
         $filters = $request->validate([
             'status' => ['nullable', 'string', 'in:'.implode(',', self::STOCK_STATUSES)],
             'origin' => ['nullable', 'in:'.Product::ORIGIN_IMPORT.','.Product::ORIGIN_LOCAL],
-            'branch_id' => ['nullable', 'integer'],
-            'warehouse_id' => ['nullable', 'integer'],
+            'category_id' => ['nullable', 'integer'],
             'threshold' => ['nullable', 'numeric', 'min:0'],
             'summary_only' => ['nullable', 'boolean'],
             'no_cost' => ['nullable', 'boolean'],
         ]);
 
+        $company = $this->context->tallyCompany();
+
+        // Users of another company, and every user before Tally first reports, see nothing.
+        if ($company === null || ! $this->context->canSee($request->user())) {
+            return response()->json(['summary' => $this->summary(collect(), 0.0, 0), 'products' => []]);
+        }
+
+        $today = today()->toDateString();
+        $windowFrom = today()->subDays(self::SALES_WINDOW_DAYS - 1)->toDateString();
         $threshold = (float) ($filters['threshold'] ?? 10);
-        $branchIds = $this->scopeResolver->accessibleBranchIds($request->user());
 
-        $warehouses = Warehouse::query()
-            ->when($branchIds !== null, fn ($q) => $q->whereIn('branch_id', $branchIds))
-            ->when($filters['branch_id'] ?? null, fn ($q, $id) => $q->where('branch_id', $id))
-            ->when($filters['warehouse_id'] ?? null, fn ($q, $id) => $q->whereKey($id))
-            ->with('branch:id,name,code')
-            ->get()
-            ->keyBy('id');
+        $rows = $this->productRows($company, $today, $windowFrom, $threshold)
+            ->when($filters['origin'] ?? null, fn (Collection $rows, string $origin) => $rows->filter(fn (array $row) => Product::originOf($row['product']['part_no']) === $origin))
+            ->when($filters['category_id'] ?? null, function (Collection $rows, int $categoryId) {
+                $ids = array_flip(ProductCategory::subtreeIds([$categoryId]));
 
-        $batches = StockBatch::query()
-            ->whereIn('warehouse_id', $warehouses->keys())
-            ->with('product:id,sku,part_no,name,unit')
-            ->get()
-            ->when($filters['origin'] ?? null, fn ($all, $origin) => $all->filter(fn (StockBatch $batch) => Product::originOf($batch->product?->part_no) === $origin));
+                return $rows->filter(fn (array $row) => isset($ids[$row['category']['id'] ?? 0]));
+            })
+            ->values();
 
-        $sales = $this->salesWindow($warehouses->pluck('branch_id')->unique()->all());
+        $salesValue = (float) TallyStockLine::query()
+            ->where('company_name', $company)
+            ->whereIn('base_type', TallySale::BASE_TYPES)
+            ->whereBetween('voucher_date', [$windowFrom, $today])
+            ->toBase()
+            ->selectRaw("sum(case when base_type = 'Sales' then amount else -amount end) as net")
+            ->value('net');
 
-        $rows = $this->productRows($batches, $warehouses, $sales, $threshold);
+        $purchases = TallyStockLine::query()
+            ->where('company_name', $company)
+            ->where('base_type', 'Purchase')
+            ->whereBetween('voucher_date', [$windowFrom, $today])
+            ->distinct()
+            ->count('tally_voucher_id');
 
-        $summary = $this->summary($rows, $warehouses, $sales);
+        $summary = $this->summary($rows, $salesValue, $purchases);
 
         if ($filters['summary_only'] ?? false) {
-            return response()->json(['summary' => $summary, 'products' => [], 'batches' => []]);
+            return response()->json(['summary' => $summary, 'products' => []]);
         }
-
-        $batchRows = $batches->filter(fn (StockBatch $batch) => (float) $batch->qty_remaining !== 0.0);
-
-        if ($filters['status'] ?? null) {
-            $rows = $rows->where('status', $filters['status'])->values();
-        }
-
-        // On-hand products no cost could be found for, as counted in the summary.
-        if ($filters['no_cost'] ?? false) {
-            $rows = $rows->filter(fn (array $row) => $this->lacksCost($row))->values();
-        }
-
-        $rowKeys = $rows->pluck('key')->flip();
-        $batchRows = $batchRows->filter(fn (StockBatch $batch) => $rowKeys->has("{$batch->product_id}-{$batch->warehouse_id}"));
 
         return response()->json([
             'summary' => $summary,
-            'products' => $rows->take(self::MAX_ROWS)->values(),
-            'batches' => $batchRows
-                ->sortBy(fn (StockBatch $batch) => $batch->batch_number)
+            'products' => $rows
+                ->when($filters['status'] ?? null, fn (Collection $rows, string $status) => $rows->where('status', $status))
+                ->when($filters['no_cost'] ?? false, fn (Collection $rows) => $rows->filter(fn (array $row) => $this->lacksCost($row)))
                 ->take(self::MAX_ROWS)
-                ->map(fn (StockBatch $batch) => $this->batchRow($batch, $warehouses, $sales))
                 ->values(),
         ]);
     }
 
     /**
-     * Quantity sold per branch and product over the last 30 uploaded days,
-     * anchored to each branch's latest sales upload (which may lag today).
+     * Every product that still exists in Tally or still shows stock, worst first.
      *
-     * @param  array<int, int>  $branchIds
-     * @return array{perDay: array<int, float>, sold: array<string, float>, cost: array<string, float>, value: float, gross_profit: float}
-     */
-    private function salesWindow(array $branchIds): array
-    {
-        $sold = [];
-        $cost = [];
-        $perDay = [];
-        $value = 0.0;
-        $grossProfit = 0.0;
-
-        foreach ($branchIds as $branchId) {
-            $latest = SaleImport::query()->where('branch_id', $branchId)->max('sale_date');
-
-            if ($latest === null) {
-                continue;
-            }
-
-            $from = Carbon::parse($latest)->subDays(self::SALES_WINDOW_DAYS - 1)->toDateString();
-            $perDay[$branchId] = (float) SaleImport::query()->where('branch_id', $branchId)->whereDate('sale_date', '>=', $from)->count();
-
-            $query = Sale::query()->where('branch_id', $branchId)->whereDate('sale_date', '>=', $from);
-
-            foreach ((clone $query)->groupBy('product_id')->selectRaw('product_id, SUM(qty) as qty')->toBase()->get() as $row) {
-                $sold["{$branchId}-{$row->product_id}"] = (float) $row->qty;
-            }
-
-            // Average cost per unit: Tally's "consumption" is the cost of the
-            // goods sold, so consumption / quantity is what each unit cost.
-            $costFrom = Carbon::parse($latest)->subDays(self::COST_LOOKBACK_DAYS - 1)->toDateString();
-            $costRows = Sale::query()->where('branch_id', $branchId)->whereDate('sale_date', '>=', $costFrom)
-                ->where('qty', '>', 0)->where('consumption', '>', 0)
-                ->groupBy('product_id')->selectRaw('product_id, SUM(consumption) as consumption, SUM(qty) as qty')->toBase()->get();
-
-            foreach ($costRows as $row) {
-                $cost["{$branchId}-{$row->product_id}"] = (float) $row->consumption / (float) $row->qty;
-            }
-
-            $totals = $query->toBase()->selectRaw('SUM(value) as value, SUM(gross_profit) as gross_profit')->first();
-            $value += (float) ($totals->value ?? 0);
-            $grossProfit += (float) ($totals->gross_profit ?? 0);
-        }
-
-        return ['perDay' => $perDay, 'sold' => $sold, 'cost' => $cost, 'value' => $value, 'gross_profit' => $grossProfit];
-    }
-
-    /**
-     * @param  Collection<int, StockBatch>  $batches
-     * @param  Collection<int, Warehouse>  $warehouses
-     * @param  array{perDay: array<int, float>, sold: array<string, float>, cost: array<string, float>, value: float, gross_profit: float}  $sales
      * @return Collection<int, array<string, mixed>>
      */
-    private function productRows(Collection $batches, Collection $warehouses, array $sales, float $threshold): Collection
+    private function productRows(string $company, string $today, string $windowFrom, float $threshold): Collection
     {
-        // Branch-wide on-hand per product, so days of cover reflects all of a
-        // branch's warehouses against that branch's sales.
-        $branchOnHand = $batches
-            ->where('status', '!=', 'QUARANTINE')
-            ->groupBy(fn (StockBatch $batch) => $warehouses[$batch->warehouse_id]->branch_id.'-'.$batch->product_id)
-            ->map(fn (Collection $group) => (float) $group->sum('qty_remaining'));
+        $balances = $this->balances->balances($company, $today);
+        $products = $this->products->byItemName($company, null, ['category.parent']);
+        $costs = $this->balances->averageCosts($company, $today);
 
-        return $batches
-            ->groupBy(fn (StockBatch $batch) => "{$batch->product_id}-{$batch->warehouse_id}")
-            ->map(function (Collection $group, string $key) use ($warehouses, $sales, $threshold, $branchOnHand): array {
-                /** @var StockBatch $first */
-                $first = $group->first();
-                $warehouse = $warehouses[$first->warehouse_id];
-                $branchId = $warehouse->branch_id;
-                $active = $group->where('status', '!=', 'QUARANTINE');
-                $onHand = round((float) $active->sum('qty_remaining'), 3);
+        $sold = TallyStockLine::query()
+            ->where('company_name', $company)
+            ->whereIn('base_type', TallySale::BASE_TYPES)
+            ->whereBetween('voucher_date', [$windowFrom, $today])
+            ->groupBy('stock_item')
+            ->toBase()
+            ->selectRaw('stock_item, -sum(qty) as qty')
+            ->pluck('qty', 'stock_item');
 
-                $status = match (true) {
-                    $onHand < 0 => 'NEGATIVE',
-                    $onHand == 0.0 => 'OUT',
-                    $onHand <= $threshold => 'LOW',
-                    default => 'OK',
-                };
+        return $balances
+            ->map(function (array $balance, string $item) use ($products, $costs, $sold, $threshold): ?array {
+                $product = $products->get($item);
+                $onHand = $balance['closing'];
 
-                $soldQty = $sales['sold']["{$branchId}-{$first->product_id}"] ?? 0.0;
-                $days = $sales['perDay'][$branchId] ?? 0.0;
-                $perDay = $days > 0 ? $soldQty / $days : 0.0;
-                $branchStock = $branchOnHand["{$branchId}-{$first->product_id}"] ?? 0.0;
-                $estimatedCost = $sales['cost']["{$branchId}-{$first->product_id}"] ?? null;
+                if ($product === null || (! $product->is_active && $onHand == 0)) {
+                    return null;
+                }
+
+                $soldQty = max((float) ($sold[$item] ?? 0), 0.0);
+                $perDay = $soldQty / self::SALES_WINDOW_DAYS;
+                $unitCost = $costs[$item] ?? null;
 
                 return [
-                    'key' => $key,
-                    'product' => $first->product?->only(['id', 'sku', 'part_no', 'name', 'unit']),
-                    'warehouse' => $warehouse->only(['id', 'name', 'city']),
-                    'branch' => $warehouse->branch?->only(['id', 'name', 'code']),
-                    'status' => $status,
-                    'on_hand' => $onHand,
-                    'unit_cost_sar' => $estimatedCost === null ? null : round($estimatedCost, 4),
-                    'stock_value_sar' => $this->stockValue($group, $active, $onHand, $estimatedCost),
-                    'batches_count' => $group->where('qty_remaining', '!=', 0)->count(),
+                    'key' => (string) $product->id,
+                    'product' => $product->only(['id', 'sku', 'part_no', 'name', 'unit']),
+                    'category' => $product->category ? $this->mainCategory($product->category)->only(['id', 'name']) : null,
+                    'status' => match (true) {
+                        $onHand < 0 => 'NEGATIVE',
+                        $onHand == 0.0 => 'OUT',
+                        $onHand <= $threshold => 'LOW',
+                        default => 'OK',
+                    },
+                    'on_hand' => round($onHand, 3),
+                    'unit' => $balance['unit'] ?? $product->unit,
+                    'unit_cost_sar' => $unitCost === null ? null : round($unitCost, 4),
+                    'stock_value_sar' => $unitCost !== null && $onHand > 0 ? round($onHand * $unitCost, 2) : 0.0,
                     'sold_recently' => round($soldQty, 3),
-                    'days_left' => $perDay > 0 ? round(max($branchStock, 0) / $perDay, 1) : null,
+                    'days_left' => $perDay > 0 ? round(max($onHand, 0) / $perDay, 1) : null,
+                    'last_moved_on' => $balance['last_moved_on'],
                 ];
             })
-            ->sortBy(fn (array $row) => [array_search($row['status'], ['NEGATIVE', 'OUT', 'LOW', 'OK'], true), $row['product']['name'] ?? ''])
+            ->filter()
+            ->sortBy(fn (array $row) => [array_search($row['status'], ['NEGATIVE', 'OUT', 'LOW', 'OK'], true), $row['product']['name']])
             ->values();
     }
 
     /**
      * @param  Collection<int, array<string, mixed>>  $rows
-     * @param  Collection<int, Warehouse>  $warehouses
-     * @param  array{perDay: array<int, float>, sold: array<string, float>, cost: array<string, float>, value: float, gross_profit: float}  $sales
      * @return array<string, mixed>
      */
-    private function summary(Collection $rows, Collection $warehouses, array $sales): array
+    private function summary(Collection $rows, float $salesValue, int $purchases): array
     {
         return [
-            'warehouses' => $warehouses->count(),
             'products' => [
                 'total' => $rows->count(),
                 'ok' => $rows->where('status', 'OK')->count(),
@@ -229,14 +176,8 @@ class InventoryReportController extends Controller
             'stock_value_sar' => round((float) $rows->sum('stock_value_sar'), 2),
             // On-hand products no cost could be found for, so they add 0 to the value.
             'products_without_cost' => $rows->filter(fn (array $row) => $this->lacksCost($row))->count(),
-            'received_last_30_days' => StockReceipt::query()
-                ->whereIn('warehouse_id', $warehouses->keys())
-                ->whereDate('received_date', '>=', today()->subDays(30))
-                ->count(),
-            'sales_last_30_days' => [
-                'value' => round($sales['value'], 2),
-                'gross_profit' => round($sales['gross_profit'], 2),
-            ],
+            'purchases_last_30_days' => $purchases,
+            'sales_last_30_days' => ['value' => round($salesValue, 2)],
         ];
     }
 
@@ -249,53 +190,17 @@ class InventoryReportController extends Controller
     }
 
     /**
-     * Same basis as the Inventory page: Tally's own closing value (negative
-     * stock included), plus stock received since at Tally's rate. Items Tally
-     * never reported are valued from the batch cost, else the sales cost.
-     *
-     * @param  Collection<int, StockBatch>  $group
-     * @param  Collection<int, StockBatch>  $active
+     * The top-level category a product's category sits under.
      */
-    private function stockValue(Collection $group, Collection $active, float $onHand, ?float $estimatedCost): float
+    private function mainCategory(ProductCategory $category): ProductCategory
     {
-        $tally = $group->first(fn (StockBatch $batch) => $batch->tally_rate !== null);
+        $seen = [];
 
-        if ($tally !== null) {
-            return round((float) $tally->tally_value + ($onHand - (float) $tally->tally_qty) * (float) $tally->tally_rate, 2);
+        while ($category->parent_id !== null && $category->parent !== null && ! in_array($category->id, $seen, true)) {
+            $seen[] = $category->id;
+            $category = $category->parent;
         }
 
-        return round((float) $active->where('qty_remaining', '>', 0)->sum(fn (StockBatch $b) => (float) $b->qty_remaining * $this->unitCost($b, $estimatedCost)), 2);
-    }
-
-    /**
-     * The batch's own recorded cost, else the item's average cost from sales.
-     */
-    private function unitCost(StockBatch $batch, ?float $estimatedCost): float
-    {
-        return $batch->unit_cost_sar !== null ? (float) $batch->unit_cost_sar : (float) $estimatedCost;
-    }
-
-    /**
-     * @param  Collection<int, Warehouse>  $warehouses
-     * @param  array{perDay: array<int, float>, sold: array<string, float>, cost: array<string, float>, value: float, gross_profit: float}  $sales
-     * @return array<string, mixed>
-     */
-    private function batchRow(StockBatch $batch, Collection $warehouses, array $sales): array
-    {
-        $warehouse = $warehouses[$batch->warehouse_id];
-        $unitCost = $this->unitCost($batch, $sales['cost']["{$warehouse->branch_id}-{$batch->product_id}"] ?? null);
-
-        return [
-            'id' => $batch->id,
-            'batch_number' => $batch->batch_number,
-            'product' => $batch->product?->only(['id', 'sku', 'part_no', 'name', 'unit']),
-            'warehouse' => $warehouse->only(['id', 'name', 'city']),
-            'branch' => $warehouse->branch?->only(['id', 'name', 'code']),
-            'status' => $batch->status,
-            'qty_received' => (float) $batch->qty_received,
-            'qty_remaining' => (float) $batch->qty_remaining,
-            'unit_cost_sar' => $unitCost > 0 ? round($unitCost, 4) : null,
-            'value_sar' => $unitCost > 0 && (float) $batch->qty_remaining > 0 ? round((float) $batch->qty_remaining * $unitCost, 2) : null,
-        ];
+        return $category;
     }
 }

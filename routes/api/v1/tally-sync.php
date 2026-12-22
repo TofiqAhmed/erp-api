@@ -1,6 +1,7 @@
 <?php
 
 use App\Modules\TallySync\Http\Controllers\Api\V1\EmployeeTallyLedgerController;
+use App\Modules\TallySync\Http\Controllers\Api\V1\TallyEmployeeReviewController;
 use App\Modules\TallySync\Http\Controllers\Api\V1\TallySyncAdminController;
 use App\Modules\TallySync\Http\Controllers\Api\V1\TallySyncController;
 use App\Modules\TallySync\Http\Controllers\Api\V1\TallySyncRequestController;
@@ -42,4 +43,11 @@ Route::prefix('hr/employees/{employee}/tally-ledgers')->middleware('org-auth')->
     Route::get('unlinked', [EmployeeTallyLedgerController::class, 'unlinked']);
     Route::post('/', [EmployeeTallyLedgerController::class, 'store']);
     Route::delete('{tallyGuid}', [EmployeeTallyLedgerController::class, 'destroy']);
+});
+
+// Every Tally employee ledger and who it belongs to, for HR to link in one place.
+Route::prefix('hr/tally-ledgers')->middleware('org-auth')->group(function (): void {
+    Route::get('/', [TallyEmployeeReviewController::class, 'index']);
+    Route::put('/', [TallyEmployeeReviewController::class, 'update']);
+    Route::delete('{tallyGuid}', [TallyEmployeeReviewController::class, 'destroy']);
 });

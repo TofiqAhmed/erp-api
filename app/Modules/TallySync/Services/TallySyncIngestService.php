@@ -11,7 +11,10 @@ use Illuminate\Support\Facades\DB;
 
 class TallySyncIngestService
 {
-    public function __construct(private readonly TallyLedgerPostingWriter $postings) {}
+    public function __construct(
+        private readonly TallyLedgerPostingWriter $postings,
+        private readonly TallyStockAndSalesWriter $stockAndSales,
+    ) {}
 
     /**
      * Apply one batch of masters. A batch the agent sends twice is applied
@@ -72,9 +75,11 @@ class TallySyncIngestService
                 'updated_at' => $now,
             ],
             ['company_name', 'alter_id', 'voucher_type', 'voucher_number', 'voucher_date', 'party_ledger', 'amount_raw', 'amount', 'is_cancelled', 'payload', 'deleted_in_tally', 'synced_at', 'updated_at'],
-            fn (array $guids) => $this->postings->rewrite(
-                TallyVoucher::query()->whereIn('guid', $guids)->get(['id', 'company_name', 'payload']),
-            ),
+            function (array $guids): void {
+                $vouchers = TallyVoucher::query()->whereIn('guid', $guids)->get(TallyStockAndSalesWriter::COLUMNS);
+                $this->postings->rewrite($vouchers);
+                $this->stockAndSales->rewrite($vouchers);
+            },
         );
     }
 

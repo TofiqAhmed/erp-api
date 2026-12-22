@@ -25,6 +25,7 @@ class RolesAndPermissionsSeeder extends Seeder
         'quotes' => ['view', 'manage'],
         'employees' => ['view', 'create', 'edit', 'delete'],
         'leaves' => ['view-requests', 'view-balances', 'view-rules', 'record-leave', 'edit-balances', 'edit-rules', 'approve'],
+        'stock-counts' => ['view', 'count', 'manage', 'delete'],
     ];
 
     /**
@@ -54,21 +55,23 @@ class RolesAndPermissionsSeeder extends Seeder
             'reports.employee-documents',
             'leaves.view-requests', 'leaves.view-balances', 'leaves.view-rules',
             'leaves.record-leave', 'leaves.edit-balances', 'leaves.edit-rules', 'leaves.approve',
+            'stock-counts.view', 'stock-counts.manage',
         ],
         'Regional Director' => [
             'organization.manage-users', 'suppliers.view', 'products.view',
             'purchase-orders.view', 'purchase-orders.approve', 'shipments.view',
-            'inventory.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'quotes.view',
+            'inventory.view', 'sales.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'reports.employee-documents', 'quotes.view',
         ],
         'Country Manager' => [
             'organization.manage-users', 'suppliers.view', 'products.view',
             'purchase-orders.view', 'purchase-orders.approve', 'shipments.view',
             'inventory.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'quotes.view',
+            'stock-counts.view', 'stock-counts.manage',
         ],
         'Branch Manager' => [
             'suppliers.view', 'products.view', 'purchase-orders.view',
             'purchase-orders.approve', 'shipments.view', 'inventory.view', 'reports.view', ...self::REPORT_PERMISSIONS,
-            'quotes.view', 'quotes.manage',
+            'quotes.view', 'quotes.manage', 'stock-counts.view', 'stock-counts.manage',
         ],
         'Procurement/Import Officer' => [
             'suppliers.manage', 'products.manage', 'purchase-orders.view',
@@ -119,8 +122,23 @@ class RolesAndPermissionsSeeder extends Seeder
             'leaves.record-leave', 'leaves.edit-balances', 'leaves.edit-rules', 'leaves.approve',
         ],
 
-        'Finance Viewer' => [
-            'purchase-orders.view', 'shipments.view', 'reports.view', ...self::REPORT_PERMISSIONS,
+        // Reads what the books need: Tally sales and stock, orders, shipments,
+        // suppliers, every money report and stock-count results.
+        'Accountant' => [
+            'suppliers.view', 'products.view', 'purchase-orders.view', 'shipments.view', 'inventory.view', 'sales.view',
+            'reports.view', ...self::REPORT_PERMISSIONS, 'stock-counts.view',
+        ],
+        // An Accountant who also approves purchase orders and runs stock
+        // counts, as the one who fixes stock in Tally after a count.
+        'Executive Accountant' => [
+            'suppliers.view', 'products.view', 'purchase-orders.view', 'purchase-orders.approve', 'shipments.view',
+            'inventory.view', 'sales.view', 'reports.view', ...self::REPORT_PERMISSIONS,
+            'stock-counts.view', 'stock-counts.manage',
+        ],
+
+        // Counts stock in the warehouse when a count is open, blind: never sees the system quantity.
+        'Inventory Counter' => [
+            'stock-counts.count',
         ],
     ];
 
