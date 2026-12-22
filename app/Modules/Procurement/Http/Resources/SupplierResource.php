@@ -18,6 +18,8 @@ class SupplierResource extends JsonResource
             'id' => $this->id,
             'code' => $this->code,
             'name' => $this->name,
+            'tally_group' => $this->tally_group,
+            'country_name' => $this->country_name ?? ($this->relationLoaded('country') ? $this->country?->name : null),
             'contact_name' => $this->contact_name,
             'phone' => $this->phone,
             'email' => $this->email,

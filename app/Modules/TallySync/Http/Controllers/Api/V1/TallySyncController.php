@@ -11,6 +11,7 @@ use App\Modules\TallySync\Models\TallySyncEvent;
 use App\Modules\TallySync\Models\TallySyncState;
 use App\Modules\TallySync\Models\TallyVoucher;
 use App\Modules\TallySync\Services\TallyCatalogSyncService;
+use App\Modules\TallySync\Services\TallySupplierSyncService;
 use App\Modules\TallySync\Services\TallySyncIngestService;
 use App\Modules\TallySync\Services\TallySyncPresenceService;
 use Carbon\Carbon;
@@ -27,10 +28,16 @@ class TallySyncController extends Controller
      */
     public const CATALOG_ENTITIES = ['unit', 'stock_group', 'stock_item'];
 
+    /**
+     * Tally masters the ERP suppliers are built from.
+     */
+    public const SUPPLIER_ENTITIES = ['ledger_group', 'ledger'];
+
     public function __construct(
         private readonly TallySyncIngestService $ingest,
         private readonly TallySyncPresenceService $presence,
         private readonly TallyCatalogSyncService $catalog,
+        private readonly TallySupplierSyncService $suppliers,
     ) {}
 
     /**
@@ -64,12 +71,29 @@ class TallySyncController extends Controller
 
         $result = $this->ingest->ingestMasters($data['batch_uuid'], $data['company_name'], $data['entity'], $data['records']);
 
-        if ($result['status'] === 'applied' && in_array($data['entity'], self::CATALOG_ENTITIES, true)) {
-            // A renamed unit or group can change every product, so those resync all items.
-            $this->catalog->sync($data['company_name'], true, $data['entity'] === 'stock_item' ? array_column($data['records'], 'guid') : null);
+        if ($result['status'] === 'applied') {
+            // Items and ledgers resync only themselves; a changed unit or group can touch every one.
+            $guids = in_array($data['entity'], ['stock_item', 'ledger'], true) ? array_column($data['records'], 'guid') : null;
+            $this->rebuildFromMasters($data['company_name'], $data['entity'], $guids);
         }
 
         return response()->json($result);
+    }
+
+    /**
+     * Bring the ERP records built from this kind of Tally master in line.
+     *
+     * @param  list<string>|null  $guids  Only these masters (null = all).
+     */
+    private function rebuildFromMasters(string $companyName, string $entity, ?array $guids): void
+    {
+        if (in_array($entity, self::CATALOG_ENTITIES, true)) {
+            $this->catalog->sync($companyName, true, $guids);
+        }
+
+        if (in_array($entity, self::SUPPLIER_ENTITIES, true)) {
+            $this->suppliers->sync($companyName, true, $guids);
+        }
     }
 
     public function vouchers(IngestTallyVouchersRequest $request): JsonResponse
@@ -98,8 +122,8 @@ class TallySyncController extends Controller
 
         $result = $this->presence->markMasters($data['company_name'], $data['entity'], $data['guids']);
 
-        if ($result !== null && in_array($data['entity'], self::CATALOG_ENTITIES, true)) {
-            $this->catalog->sync($data['company_name'], true);
+        if ($result !== null) {
+            $this->rebuildFromMasters($data['company_name'], $data['entity'], null);
         }
 
         return $this->presenceResponse($result);

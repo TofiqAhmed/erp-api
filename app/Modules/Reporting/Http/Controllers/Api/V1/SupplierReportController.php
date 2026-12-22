@@ -55,7 +55,7 @@ class SupplierReportController extends Controller
             ->when($filters['supplier_id'] ?? null, fn ($q, $id) => $q->where('supplier_id', $id))
             ->when($filters['branch_id'] ?? null, fn ($q, $id) => $q->where('branch_id', $id))
             ->with([
-                'supplier:id,name,code,country_id,payment_days,payment_terms,is_active', 'supplier.country:id,name,iso2',
+                'supplier:id,name,code,country_id,country_name,payment_days,payment_terms,is_active', 'supplier.country:id,name,iso2',
                 'payments',
                 'shipmentItems.shipment.containers',
             ])
@@ -123,7 +123,8 @@ class SupplierReportController extends Controller
         return [
             'supplier' => [
                 ...$supplier->only(['id', 'name', 'code', 'payment_days', 'payment_terms', 'is_active']),
-                'country' => $supplier->country?->only(['id', 'name', 'iso2']),
+                // Most supplier countries come from Tally with no ERP country row.
+                'country' => $supplier->country?->only(['id', 'name', 'iso2']) ?? ($supplier->country_name !== null ? ['id' => null, 'name' => $supplier->country_name, 'iso2' => null] : null),
             ],
             'orders' => [
                 'total' => $orders->count(),

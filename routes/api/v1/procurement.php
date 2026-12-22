@@ -20,7 +20,7 @@ Route::middleware('org-auth')->group(function (): void {
     Route::post('units-of-measure', [UnitOfMeasureController::class, 'store']);
 
     Route::apiResource('products', ProductController::class)->only(['index', 'show', 'update']);
-    Route::apiResource('suppliers', SupplierController::class);
+    Route::apiResource('suppliers', SupplierController::class)->only(['index', 'show', 'update']);
 
     Route::get('supplier-items', [SupplierItemController::class, 'index']);
     Route::post('supplier-items', [SupplierItemController::class, 'store']);
