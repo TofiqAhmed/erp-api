@@ -1,11 +1,15 @@
 <?php
 
+use App\Modules\Reporting\Http\Controllers\Api\V1\BillsPayableReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\BranchDashboardController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\DashboardController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\DataEntryDashboardController;
+use App\Modules\Reporting\Http\Controllers\Api\V1\EmployeeDocumentsReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\InventoryReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\OrderReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\PaymentReportController;
+use App\Modules\Reporting\Http\Controllers\Api\V1\RecoveryOutstandingController;
+use App\Modules\Reporting\Http\Controllers\Api\V1\RecoveryReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\SalesReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\SupplierReportController;
 use Illuminate\Support\Facades\Route;
@@ -18,5 +22,9 @@ Route::middleware('org-auth')->group(function (): void {
     Route::get('reports/inventory', InventoryReportController::class);
     Route::get('reports/payments', PaymentReportController::class);
     Route::get('reports/suppliers', SupplierReportController::class);
+    Route::get('reports/bills-payable', BillsPayableReportController::class);
     Route::get('reports/sales', SalesReportController::class);
+    Route::get('reports/recovery', RecoveryReportController::class);
+    Route::get('reports/recovery/outstanding', RecoveryOutstandingController::class);
+    Route::get('reports/employee-documents', EmployeeDocumentsReportController::class);
 });

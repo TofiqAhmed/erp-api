@@ -58,46 +58,39 @@ class LoginTest extends TestCase
         $this->getJson('/api/v1/me')->assertUnauthorized();
     }
 
-    public function test_user_can_update_their_own_name_and_email(): void
+    public function test_user_can_change_their_own_password_but_not_name_or_email(): void
     {
         $user = User::factory()->create(['name' => 'Old Name', 'email' => 'old@example.test']);
         Sanctum::actingAs($user);
 
-        $response = $this->putJson('/api/v1/profile', [
+        $this->putJson('/api/v1/profile', [
             'name' => 'New Name',
             'email' => 'new@example.test',
-        ]);
+            'password' => 'NewSecret#123',
+            'password_confirmation' => 'NewSecret#123',
+        ])->assertOk()
+            ->assertJsonPath('user.name', 'Old Name')
+            ->assertJsonPath('user.email', 'old@example.test');
 
-        $response->assertOk()
-            ->assertJsonPath('user.name', 'New Name')
-            ->assertJsonPath('user.email', 'new@example.test');
-
-        $this->assertDatabaseHas('users', ['id' => $user->id, 'name' => 'New Name', 'email' => 'new@example.test']);
+        $user->refresh();
+        $this->assertSame('Old Name', $user->name);
+        $this->assertSame('old@example.test', $user->email);
+        $this->assertTrue(Hash::check('NewSecret#123', $user->password));
     }
 
-    public function test_user_can_change_their_own_password(): void
+    public function test_changing_password_requires_a_strong_confirmed_password(): void
     {
-        $user = User::factory()->create(['email' => 'pw@example.test']);
+        $user = User::factory()->create();
         Sanctum::actingAs($user);
 
-        $this->putJson('/api/v1/profile', [
-            'name' => $user->name,
-            'email' => 'pw@example.test',
-            'password' => 'new-strong-password',
-        ])->assertOk();
+        foreach (['', 'Ab#1', 'newsecret#123', 'NEWSECRET#123', 'NewSecret#abc', 'NewSecret123'] as $password) {
+            $this->putJson('/api/v1/profile', ['password' => $password, 'password_confirmation' => $password])
+                ->assertUnprocessable()->assertJsonValidationErrors('password');
+        }
 
-        $this->assertTrue(Hash::check('new-strong-password', $user->fresh()->password));
-    }
+        $this->putJson('/api/v1/profile', ['password' => 'NewSecret#123', 'password_confirmation' => 'Other#123'])
+            ->assertUnprocessable()->assertJsonValidationErrors('password');
 
-    public function test_user_cannot_update_email_to_one_already_taken(): void
-    {
-        User::factory()->create(['email' => 'taken@example.test']);
-        $user = User::factory()->create(['email' => 'mine@example.test']);
-        Sanctum::actingAs($user);
-
-        $this->putJson('/api/v1/profile', [
-            'name' => $user->name,
-            'email' => 'taken@example.test',
-        ])->assertUnprocessable()->assertJsonValidationErrors('email');
+        $this->assertTrue(Hash::check('password', $user->fresh()->password));
     }
 }

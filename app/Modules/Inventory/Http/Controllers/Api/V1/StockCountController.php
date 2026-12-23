@@ -194,7 +194,8 @@ class StockCountController extends Controller
     {
         $user = $request->user();
         $this->authorizeCount($user, $stockCount);
-        $all = $this->canSeeResults($user);
+        // Someone who sees the results still counts from their own list.
+        $all = $this->canSeeResults($user) && ! $request->boolean('mine');
 
         $entries = $stockCount->entries()
             ->with(['counter:id,name', 'product:id,name,part_no,sku'])

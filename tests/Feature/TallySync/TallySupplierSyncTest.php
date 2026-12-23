@@ -9,7 +9,9 @@ use App\Modules\Organization\Models\Country;
 use App\Modules\Organization\Models\Currency;
 use App\Modules\Organization\Models\Region;
 use App\Modules\Procurement\Models\Supplier;
+use App\Modules\TallySync\Models\TallyLedgerPosting;
 use App\Modules\TallySync\Models\TallyMaster;
+use App\Modules\TallySync\Models\TallyVoucher;
 use App\Modules\TallySync\Services\TallySupplierSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -168,7 +170,7 @@ class TallySupplierSyncTest extends TestCase
         $this->assertSame(0, $seenBy($uae));
     }
 
-    public function test_suppliers_cannot_be_created_or_deleted_and_only_the_erps_own_fields_can_be_edited(): void
+    public function test_suppliers_cannot_be_created_edited_or_deleted_in_the_erp(): void
     {
         $this->tallyGroups();
         $this->master('ledger', 'l-1', 'Baba Enterprises', 'Local Suppliers', ['billcreditperiod' => '45 Days']);
@@ -183,12 +185,56 @@ class TallySupplierSyncTest extends TestCase
         $this->postJson('/api/v1/suppliers', ['code' => 'X', 'name' => 'X'])->assertMethodNotAllowed();
         $this->deleteJson("/api/v1/suppliers/{$supplier->id}")->assertMethodNotAllowed();
 
-        $this->putJson("/api/v1/suppliers/{$supplier->id}", ['name' => 'Renamed', 'payment_days' => 90, 'payment_terms' => 'Credit 45 days'])
-            ->assertOk()
-            ->assertJsonPath('data.name', 'Baba Enterprises')
-            ->assertJsonPath('data.payment_days', 45)
-            ->assertJsonPath('data.payment_terms', 'Credit 45 days')
-            ->assertJsonPath('data.tally_group', Supplier::GROUP_LOCAL);
+        $this->putJson("/api/v1/suppliers/{$supplier->id}", ['payment_terms' => 'Credit 45 days'])->assertMethodNotAllowed();
+        $this->assertNull($supplier->refresh()->payment_terms);
+    }
+
+    public function test_the_list_shows_what_is_owed_to_each_supplier_without_orders_or_vouchers_off_the_books(): void
+    {
+        $this->tallyGroups();
+        $this->master('voucher_type', 'vt-1', 'Import Order', 'Purchase Order');
+        $this->master('ledger', 'l-1', 'Baba Enterprises', 'Local Suppliers')->update(['opening_balance' => 1000]);
+        $this->master('ledger', 'l-2', 'Paid Ahead', 'Local Suppliers');
+        $this->master('ledger', 'l-3', 'Quiet Mills', 'Local Suppliers');
+        $this->sync();
+
+        $this->posting('Baba Enterprises', 'Credit Purchase', 500.25);
+        $this->posting('Baba Enterprises', 'Bank Payment', -300);
+        $this->posting('Paid Ahead', 'Cash Payment', -75);
+        $this->posting('Baba Enterprises', 'Purchase Order', 9000);
+        $this->posting('Baba Enterprises', 'Import Order', 9000);
+        $this->posting('Baba Enterprises', 'Credit Purchase', 9000, ['is_cancelled' => true]);
+        $this->posting('Baba Enterprises', 'Credit Purchase', 9000, ['deleted_in_tally' => true]);
+        $this->posting('Baba Enterprises', 'Credit Purchase', 9000, ['voucher_date' => now()->addDays(3)->toDateString()]);
+
+        $user = User::factory()->create();
+        $user->givePermissionTo(Permission::findOrCreate('suppliers.view', 'web'));
+        OrgScopeAssignment::create(['user_id' => $user->id, 'scope_type' => 'global']);
+        Sanctum::actingAs($user);
+
+        $balances = collect($this->getJson('/api/v1/suppliers')->assertOk()->json('data'))->pluck('balance', 'name')->all();
+
+        $this->assertEquals(['Baba Enterprises' => 1200.25, 'Paid Ahead' => -75, 'Quiet Mills' => 0], $balances);
+
+        $baba = Supplier::query()->where('tally_guid', 'l-1')->value('id');
+        $this->getJson("/api/v1/suppliers/{$baba}")->assertOk()->assertJsonPath('data.balance', 1200.25);
+    }
+
+    /**
+     * @param  array<string, mixed>  $voucher
+     */
+    private function posting(string $ledger, string $type, float $amount, array $voucher = []): void
+    {
+        $guid = (string) Str::uuid();
+        $voucherId = TallyVoucher::query()->create([
+            'company_name' => self::COMPANY, 'guid' => $guid, 'alter_id' => 1, 'voucher_type' => $type, 'voucher_number' => '1',
+            'voucher_date' => now()->toDateString(), 'is_cancelled' => false, 'deleted_in_tally' => false, 'payload' => [],
+            'synced_at' => now(), ...$voucher,
+        ])->id;
+        TallyLedgerPosting::query()->insert([
+            'tally_voucher_id' => $voucherId, 'company_name' => self::COMPANY, 'ledger_name' => $ledger,
+            'amount_raw' => (string) $amount, 'amount' => $amount,
+        ]);
     }
 
     public function test_an_incoming_ledger_batch_updates_the_suppliers_at_once(): void

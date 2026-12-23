@@ -98,17 +98,9 @@ class AuthController extends Controller
 
     public function updateProfile(UpdateProfileRequest $request, ScopeResolver $scopeResolver): JsonResponse
     {
-        $data = $request->validated();
-
         /** @var User $user */
         $user = $request->user();
-        $user->name = $data['name'];
-        $user->email = $data['email'];
-
-        if (! empty($data['password'])) {
-            $user->password = Hash::make($data['password']);
-        }
-
+        $user->password = Hash::make($request->validated('password'));
         $user->save();
 
         return $this->me($request, $scopeResolver);

@@ -20,7 +20,7 @@ class RolesAndPermissionsSeeder extends Seeder
         'purchase-orders' => ['view', 'create', 'manage', 'approve'],
         'shipments' => ['view', 'manage'],
         'inventory' => ['view', 'receive', 'delete-sales'],
-        'reports' => ['view', 'orders', 'sales', 'inventory', 'payments', 'suppliers', 'employee-documents'],
+        'reports' => ['view', 'orders', 'sales', 'recovery', 'inventory', 'payments', 'suppliers', 'bills-payable', 'employee-documents'],
         'sales' => ['view', 'import'],
         'quotes' => ['view', 'manage'],
         'employees' => ['view', 'create', 'edit', 'delete'],
@@ -35,7 +35,7 @@ class RolesAndPermissionsSeeder extends Seeder
      * @var list<string>
      */
     private const REPORT_PERMISSIONS = [
-        'reports.orders', 'reports.sales', 'reports.inventory', 'reports.payments', 'reports.suppliers',
+        'reports.orders', 'reports.sales', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers',
     ];
 
     /**
@@ -50,7 +50,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'organization.manage-currencies',
             'suppliers.view', 'suppliers.manage', 'products.view', 'products.manage',
             'purchase-orders.view', 'purchase-orders.create', 'purchase-orders.manage', 'purchase-orders.approve',
-            'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive', 'reports.view', ...self::REPORT_PERMISSIONS,
+            'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive', 'reports.view', ...self::REPORT_PERMISSIONS, 'reports.bills-payable',
             'quotes.view', 'quotes.manage', 'employees.view', 'employees.create', 'employees.edit', 'employees.delete',
             'reports.employee-documents',
             'leaves.view-requests', 'leaves.view-balances', 'leaves.view-rules',
@@ -60,17 +60,17 @@ class RolesAndPermissionsSeeder extends Seeder
         'Regional Director' => [
             'organization.manage-users', 'suppliers.view', 'products.view',
             'purchase-orders.view', 'purchase-orders.approve', 'shipments.view',
-            'inventory.view', 'sales.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'reports.employee-documents', 'quotes.view',
+            'inventory.view', 'sales.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'reports.bills-payable', 'reports.employee-documents', 'quotes.view',
         ],
         'Country Manager' => [
             'organization.manage-users', 'suppliers.view', 'products.view',
             'purchase-orders.view', 'purchase-orders.approve', 'shipments.view',
-            'inventory.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'quotes.view',
+            'inventory.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'reports.bills-payable', 'quotes.view',
             'stock-counts.view', 'stock-counts.manage',
         ],
         'Branch Manager' => [
             'suppliers.view', 'products.view', 'purchase-orders.view',
-            'purchase-orders.approve', 'shipments.view', 'inventory.view', 'reports.view', ...self::REPORT_PERMISSIONS,
+            'purchase-orders.approve', 'shipments.view', 'inventory.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'reports.bills-payable',
             'quotes.view', 'quotes.manage', 'stock-counts.view', 'stock-counts.manage',
         ],
         'Procurement/Import Officer' => [
@@ -126,13 +126,13 @@ class RolesAndPermissionsSeeder extends Seeder
         // suppliers, every money report and stock-count results.
         'Accountant' => [
             'suppliers.view', 'products.view', 'purchase-orders.view', 'shipments.view', 'inventory.view', 'sales.view',
-            'reports.view', ...self::REPORT_PERMISSIONS, 'stock-counts.view',
+            'reports.view', ...self::REPORT_PERMISSIONS, 'reports.bills-payable', 'stock-counts.view',
         ],
         // An Accountant who also approves purchase orders and runs stock
         // counts, as the one who fixes stock in Tally after a count.
         'Executive Accountant' => [
             'suppliers.view', 'products.view', 'purchase-orders.view', 'purchase-orders.approve', 'shipments.view',
-            'inventory.view', 'sales.view', 'reports.view', ...self::REPORT_PERMISSIONS,
+            'inventory.view', 'sales.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'reports.bills-payable',
             'stock-counts.view', 'stock-counts.manage',
         ],
 

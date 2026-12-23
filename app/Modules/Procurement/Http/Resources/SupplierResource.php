@@ -26,6 +26,7 @@ class SupplierResource extends JsonResource
             'address' => $this->address,
             'payment_terms' => $this->payment_terms,
             'payment_days' => $this->payment_days,
+            'balance' => $this->whenHas('balance'),
             'is_active' => $this->is_active,
             'company_id' => $this->company_id,
             'country' => $this->whenLoaded('country', fn () => $this->country?->only(['id', 'name', 'iso2'])),

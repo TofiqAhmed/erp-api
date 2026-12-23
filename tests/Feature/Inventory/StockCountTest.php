@@ -100,6 +100,24 @@ class StockCountTest extends TestCase
         $this->assertSame('not_counted', $rows[self::SAGO]['status']);
     }
 
+    public function test_my_entries_are_only_the_users_own_even_for_someone_who_sees_the_results(): void
+    {
+        $id = $this->openCount();
+        $this->manager->givePermissionTo(Permission::findOrCreate('stock-counts.count', 'web'));
+        $this->enter($this->ali, $id, self::RICE, 60);
+        $this->enter($this->manager->fresh(), $id, self::RICE, 7);
+
+        $this->getJson("/api/v1/stock-counts/{$id}/entries?mine=1")->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.counted_by.id', $this->manager->id);
+        // The results still list everyone's.
+        $this->getJson("/api/v1/stock-counts/{$id}/entries")->assertOk()->assertJsonCount(2, 'data');
+
+        // A counter gets no more by leaving the filter out.
+        Sanctum::actingAs($this->omar);
+        $this->getJson("/api/v1/stock-counts/{$id}/entries?mine=0")->assertOk()->assertJsonCount(0, 'data');
+    }
+
     public function test_a_recount_replaces_the_first_count_of_only_the_items_asked_for(): void
     {
         $id = $this->openCount();

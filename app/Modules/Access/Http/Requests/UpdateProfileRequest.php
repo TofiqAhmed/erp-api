@@ -4,6 +4,7 @@ namespace App\Modules\Access\Http\Requests;
 
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rules\Password;
 
 class UpdateProfileRequest extends FormRequest
 {
@@ -12,7 +13,8 @@ class UpdateProfileRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        // Every authenticated user may edit their own profile.
+        // Every authenticated user may change their own password. Name and
+        // email are managed by an administrator, so they are not accepted here.
         return true;
     }
 
@@ -24,9 +26,7 @@ class UpdateProfileRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'email', 'max:255', 'unique:users,email,'.$this->user()->id],
-            'password' => ['sometimes', 'nullable', 'string', 'min:8'],
+            'password' => ['required', 'string', 'confirmed', Password::min(8)->mixedCase()->numbers()->symbols()],
         ];
     }
 }
