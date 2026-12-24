@@ -135,6 +135,10 @@ class PaymentReportTest extends TestCase
         // Most urgent first, and the most urgent supplier first.
         $this->assertSame('OVERDUE', $response->json('orders.0.urgency'));
         $this->assertSame(600, $response->json('orders.0.balance'));
+        $this->assertCount(1, $response->json('orders.0.payments'));
+        $response->assertJsonPath('orders.0.payments.0.amount', 400)
+            ->assertJsonPath('orders.0.payments.0.date', today()->toDateString())
+            ->assertJsonPath('orders.0.payments.0.reason', 'Advance payment');
         $this->assertSame('Alpha', $response->json('suppliers.0.supplier.name'));
         $this->assertSame(1100, $response->json('suppliers.0.urgent_sar'));
         $this->assertSame('UPCOMING', $response->json('suppliers.1.worst_urgency'));

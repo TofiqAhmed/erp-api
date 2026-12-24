@@ -43,14 +43,15 @@ class RoleListOrderTest extends TestCase
             'Warehouse Staff',
             'Inventory Counter',
             'Labour',
+            'Sales & Marketing Manager',
             'Sales Executive',
-            'Salesman',
             'Sales Invoicing Officer',
             'Cash Officer',
             'Driver',
             'Human Resource',
             'Executive Accountant',
             'Accountant',
+            'Tally Agent',
         ], $names);
     }
 

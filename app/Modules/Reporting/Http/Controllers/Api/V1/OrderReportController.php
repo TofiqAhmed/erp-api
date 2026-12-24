@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Modules\ImportExport\Models\Container;
 use App\Modules\ImportExport\Models\Shipment;
 use App\Modules\Procurement\Models\PurchaseOrder;
+use App\Modules\Procurement\Models\PurchaseOrderItem;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -51,7 +52,7 @@ class OrderReportController extends Controller
         ]);
 
         $orders = PurchaseOrder::query()
-            ->with(['supplier:id,name', 'branch:id,name,code', 'items:id,purchase_order_id,qty', 'shipmentItems.shipment.containers'])
+            ->with(['supplier:id,name', 'branch:id,name,code', 'items:id,purchase_order_id,product_id,description,uom_id,qty', 'shipmentItems.shipment.containers'])
             ->when($filters['status'] ?? null, fn ($q, $statuses) => $q->whereIn('status', $statuses))
             ->when($filters['supplier_id'] ?? null, fn ($q, $id) => $q->where('supplier_id', $id))
             ->when($filters['branch_id'] ?? null, fn ($q, $id) => $q->where('branch_id', $id))
@@ -70,6 +71,10 @@ class OrderReportController extends Controller
                 ->values();
         }
 
+        if (! $summaryOnly) {
+            $orders->loadMissing(['items.product:id,name', 'items.uom:id,code']);
+        }
+
         $containers = $this->uniqueContainers($orders);
         $shipments = $orders
             ->flatMap(fn (PurchaseOrder $order) => $this->orderShipments($order))
@@ -79,6 +84,7 @@ class OrderReportController extends Controller
             'summary' => $this->summary($orders, $containers, $shipments),
             'orders' => $summaryOnly ? [] : $orders->map(fn (PurchaseOrder $order) => $this->orderRow($order))->values(),
             'containers' => $summaryOnly ? [] : $this->containerRows($orders, $containers, $containerStatus),
+            'shipments' => $summaryOnly ? [] : $this->shipmentRows($orders, $shipments),
         ]);
     }
 
@@ -116,6 +122,7 @@ class OrderReportController extends Controller
         $orderedContainers = $order->container_count;
         $orderedQty = (float) $order->items->sum('qty');
         $shippedQty = (float) $order->shipmentItems->sum('qty');
+        $shippedByItem = $order->shipmentItems->groupBy('purchase_order_item_id');
 
         return [
             'id' => $order->id,
@@ -141,6 +148,19 @@ class OrderReportController extends Controller
                 'declared_qty' => (float) $containers->sum('qty_declared'),
                 'offloaded_qty' => (float) $containers->sum('qty_offloaded'),
             ],
+            'items' => $order->items->map(function (PurchaseOrderItem $item) use ($shippedByItem): array {
+                $ordered = (float) $item->qty;
+                $shipped = (float) ($shippedByItem->get($item->id)?->sum('qty') ?? 0);
+
+                return [
+                    'id' => $item->id,
+                    'product' => $item->product->name ?? $item->description,
+                    'unit' => $item->uom?->code,
+                    'ordered' => $ordered,
+                    'shipped' => $shipped,
+                    'balance' => max(0, $ordered - $shipped),
+                ];
+            })->values()->all(),
         ];
     }
 
@@ -209,11 +229,51 @@ class OrderReportController extends Controller
         ];
     }
 
+    /**
+     * @param  list<PurchaseOrder>  $orders
+     * @return list<array{id: int, po_number: string}>
+     */
+    private function orderNames(array $orders): array
+    {
+        return array_map(fn (PurchaseOrder $order): array => ['id' => $order->id, 'po_number' => $order->po_number], $orders);
+    }
+
     private function isOverdue(Shipment $shipment): bool
     {
         return $shipment->status !== 'COMPLETE'
             && $shipment->eta_date !== null
             && $shipment->eta_date->isBefore(today());
+    }
+
+    /**
+     * @param  Collection<int, PurchaseOrder>  $orders
+     * @param  Collection<int, Shipment>  $shipments
+     * @return array<int, array<string, mixed>>
+     */
+    private function shipmentRows(Collection $orders, Collection $shipments): array
+    {
+        $ordersByShipment = [];
+
+        foreach ($orders as $order) {
+            foreach ($this->orderShipments($order) as $shipment) {
+                $ordersByShipment[$shipment->id][] = $order;
+            }
+        }
+
+        return $shipments
+            ->map(fn (Shipment $shipment): array => [
+                'id' => $shipment->id,
+                'bl_number' => $shipment->bl_number,
+                'status' => $shipment->status,
+                'eta_date' => $shipment->eta_date?->toDateString(),
+                'is_overdue' => $this->isOverdue($shipment),
+                'supplier' => $ordersByShipment[$shipment->id][0]->supplier?->name,
+                'orders' => $this->orderNames($ordersByShipment[$shipment->id]),
+                'containers' => $shipment->containers->count(),
+                'offloaded' => $shipment->containers->whereIn('status', ['COMPLETE', 'EXCESS'])->count(),
+            ])
+            ->values()
+            ->all();
     }
 
     /**
@@ -224,12 +284,14 @@ class OrderReportController extends Controller
     private function containerRows(Collection $orders, Collection $containers, ?string $containerStatus): array
     {
         $poNumbersByShipment = [];
+        $ordersByShipment = [];
         $supplierByShipment = [];
         $shipmentById = [];
 
         foreach ($orders as $order) {
             foreach ($this->orderShipments($order) as $shipment) {
                 $poNumbersByShipment[$shipment->id][] = $order->po_number;
+                $ordersByShipment[$shipment->id][] = $order;
                 $supplierByShipment[$shipment->id] = $order->supplier?->name;
                 $shipmentById[$shipment->id] = $shipment;
             }
@@ -237,7 +299,7 @@ class OrderReportController extends Controller
 
         return $containers
             ->when($containerStatus, fn (Collection $rows) => $rows->where('status', $containerStatus))
-            ->map(function (Container $container) use ($poNumbersByShipment, $supplierByShipment, $shipmentById) {
+            ->map(function (Container $container) use ($poNumbersByShipment, $ordersByShipment, $supplierByShipment, $shipmentById) {
                 $shipment = $shipmentById[$container->shipment_id];
 
                 return [
@@ -256,6 +318,7 @@ class OrderReportController extends Controller
                     'is_overdue' => $this->isOverdue($shipment),
                     'supplier' => $supplierByShipment[$shipment->id] ?? null,
                     'po_numbers' => array_values(array_unique($poNumbersByShipment[$shipment->id] ?? [])),
+                    'orders' => $this->orderNames($ordersByShipment[$shipment->id] ?? []),
                 ];
             })
             ->values()

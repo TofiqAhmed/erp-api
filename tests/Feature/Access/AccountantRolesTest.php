@@ -35,7 +35,7 @@ class AccountantRolesTest extends TestCase
 
         $this->assertTrue($user->can('purchase-orders.approve'));
         $this->assertTrue($user->can('stock-counts.manage'));
-        $this->assertTrue($user->can('sales.view'));
+        $this->assertTrue($user->can('reports.sales'));
         $this->assertFalse($user->can('stock-counts.delete'));
         $this->assertFalse($user->can('organization.manage-users'));
     }

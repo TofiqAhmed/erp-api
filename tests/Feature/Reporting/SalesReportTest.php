@@ -2,6 +2,7 @@
 
 namespace Tests\Feature\Reporting;
 
+use App\Modules\TallySync\Models\TallySale;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\Concerns\BuildsTallyBook;
 use Tests\TestCase;
@@ -73,6 +74,81 @@ class SalesReportTest extends TestCase
 
         $this->getJson(self::URL.'&filter=returns')->assertJsonCount(1, 'products')->assertJsonPath('products.0.product.part_no', '101003');
         $this->getJson(self::URL.'&summary_only=1')->assertJsonCount(0, 'products')->assertJsonPath('summary.net_sales', 322);
+    }
+
+    public function test_voucher_type_customer_and_salesman_choose_the_bills_every_figure_is_made_from(): void
+    {
+        $this->master('ledger_group', 'Sundry Debtors', 'Current Assets');
+        $this->master('ledger_group', 'Noman Customers', 'Sundry Debtors');
+        $this->master('ledger', 'Noman Recovery', 'Cash Recovery');
+        $this->master('ledger', 'Bagala One', 'Noman Customers');
+        TallySale::query()->where('voucher_number', 'INV-B')->firstOrFail()->update(['party' => 'Bagala One', 'party_ledger' => 'Bagala One']);
+        $this->actingAsUserOf(null, 'reports.sales', 'sales.view');
+
+        foreach (['voucher_type[]=E CREDIT INVOICE', 'customer[]=Bagala One', 'salesman[]=Noman'] as $filter) {
+            $this->getJson(self::URL.'&'.$filter)->assertOk()
+                ->assertJsonPath('summary.net_sales', 230)
+                ->assertJsonPath('summary.invoices', 1)
+                ->assertJsonPath('summary.previous.net_sales', 0)
+                ->assertJsonCount(1, 'daily')
+                ->assertJsonCount(1, 'customers')
+                ->assertJsonCount(2, 'products')
+                ->assertJsonPath('summary.products_returned', 0)
+                ->assertJsonPath('categories.0.net', 200)
+                ->assertJsonPath('options.salesmen', ['Noman'])
+                ->assertJsonPath('options.customers', ['Bagala One', 'Nabeel Traders'])
+                ->assertJsonCount(3, 'options.voucher_types');
+        }
+
+        $this->getJson(self::URL.'&salesman[]=Noman&customer[]=Nabeel Traders')->assertOk()
+            ->assertJsonPath('summary.net_sales', 0)
+            ->assertJsonCount(0, 'products');
+    }
+
+    public function test_details_list_the_bills_customers_and_products_behind_a_figure(): void
+    {
+        $this->actingAsUserOf(null, 'reports.sales');
+        $url = '/api/v1/reports/sales/details?from=2026-03-10&to=2026-03-11';
+        $report = $this->getJson(self::URL)->json();
+
+        $bills = $this->getJson("$url&view=bills")->assertOk()
+            ->assertJsonPath('totals.net', 322)
+            ->assertJsonPath('before_vat', false)
+            ->assertJsonPath('rows_total', 3)
+            ->assertJsonPath('rows.2.number', 'INV-A');
+        $this->getJson("$url&view=bills&sort=amount&direction=asc")->assertJsonPath('rows.0.amount', -23)->assertJsonPath('rows.2.amount', 230);
+        $this->getJson("$url&view=bills&kind=return")->assertJsonCount(1, 'rows')->assertJsonPath('totals.net', -23);
+        $this->getJson("$url&view=customers&voucher_type[]=E CASH INVOICE")->assertJsonCount(1, 'rows')->assertJsonPath('rows.0.net', 115);
+
+        // A search finds bills by number or customer, and the totals follow it.
+        $this->getJson("$url&view=bills&search=inv-a")->assertJsonCount(1, 'rows')->assertJsonPath('rows_total', 1)->assertJsonPath('rows.0.number', 'INV-A');
+        $this->getJson("$url&view=bills&search=".urlencode('%'))->assertJsonCount(0, 'rows');
+
+        // A product and a category count their own lines, before VAT, as the report does.
+        $rice = $report['products'][0];
+        $this->getJson("$url&view=bills&product=".urlencode($rice['stock_item']))->assertOk()
+            ->assertJsonPath('totals.net', $rice['net'])
+            ->assertJsonPath('before_vat', true)
+            ->assertJsonCount(3, 'rows')
+            ->assertJsonPath('rows.2.qty', 10);
+        $this->getJson("$url&view=products&category=".$report['categories'][0]['category']['id'])->assertOk()
+            ->assertJsonPath('totals.net', 280)
+            ->assertJsonCount(2, 'rows');
+        $this->getJson("$url&view=products&category=0")->assertJsonCount(0, 'rows')->assertJsonPath('totals.net', 0);
+
+        $credit = collect($bills->json('rows'))->firstWhere('number', 'INV-B');
+        $this->getJson("$url&view=products&voucher=".$credit['id'])->assertJsonCount(2, 'rows')->assertJsonPath('totals.net', 230);
+    }
+
+    public function test_details_need_the_report_permission_and_the_company(): void
+    {
+        $url = '/api/v1/reports/sales/details?from=2026-03-10&to=2026-03-11&view=bills';
+
+        $this->actingAsUserOf(null, 'sales.view');
+        $this->getJson($url)->assertForbidden();
+
+        $this->actingAsUserOf($this->uae, 'reports.sales');
+        $this->getJson($url)->assertOk()->assertJsonCount(0, 'rows')->assertJsonPath('totals.net', 0);
     }
 
     public function test_users_of_another_company_see_an_empty_report(): void

@@ -3,7 +3,7 @@
 namespace App\Modules\TallySync\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
-use App\Modules\Access\Services\PermissionResolver;
+use App\Models\User;
 use App\Modules\TallySync\Models\TallySyncRequest;
 use App\Modules\TallySync\Models\TallySyncState;
 use Carbon\CarbonImmutable;
@@ -18,26 +18,59 @@ use Illuminate\Validation\ValidationException;
  */
 class TallySyncRequestController extends Controller
 {
-    // ---- admin (Super Admin, user login) -------------------------------------------------
+    // ---- admin (Super Admin or tally-sync.access, user login) ----------------------------
+
+    /** What the requests can be sorted by, with the column to sort on ("requester" sorts by the user's name). */
+    private const SORTS = [
+        'asked' => 'id', 'dates' => 'from_date', 'run_at' => 'run_at', 'progress' => 'days_done', 'vouchers' => 'vouchers_read',
+        'status' => 'status', 'requester' => 'requested_by',
+    ];
 
     /**
-     * The recent requests, and the dates Tally holds data for (as the agent last reported them).
+     * The requests (newest first unless asked otherwise), and the dates Tally holds data for (as the agent last reported them).
      */
     public function index(Request $request): JsonResponse
     {
         $this->authorizeAdmin($request);
         $company = $this->company();
 
+        $filters = $request->validate([
+            'status' => ['nullable', Rule::in([
+                TallySyncRequest::PENDING, TallySyncRequest::RUNNING, TallySyncRequest::DONE, TallySyncRequest::FAILED, TallySyncRequest::CANCELLED,
+            ])],
+            'run_at' => ['nullable', Rule::in([TallySyncRequest::RUN_NOW, TallySyncRequest::RUN_AT_NIGHT])],
+            // Requests that cover any day of this range.
+            'from' => ['nullable', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'date_format:Y-m-d'],
+            'sort' => ['nullable', Rule::in(array_keys(self::SORTS))],
+            'direction' => ['nullable', 'in:asc,desc'],
+        ]);
+        $sort = $filters['sort'] ?? 'asked';
+        $direction = $filters['direction'] ?? 'desc';
+
+        $requests = TallySyncRequest::query()
+            ->where('company_name', $company)
+            ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
+            ->when($filters['run_at'] ?? null, fn ($query, string $runAt) => $query->where('run_at', $runAt))
+            ->when($filters['from'] ?? null, fn ($query, string $from) => $query->whereDate('to_date', '>=', $from))
+            ->when($filters['to'] ?? null, fn ($query, string $to) => $query->whereDate('from_date', '<=', $to))
+            ->with('requester:id,name')
+            ->when(
+                $sort === 'requester',
+                fn ($query) => $query->orderBy(User::query()->select('name')->whereColumn('users.id', 'tally_sync_requests.requested_by'), $direction),
+                fn ($query) => $query->orderBy(self::SORTS[$sort], $direction),
+            )
+            ->when($sort !== 'asked', fn ($query) => $query->orderBy('id', $direction))
+            ->paginate(25);
+
         return response()->json([
             'company_name' => $company,
             'tally' => $this->tallyDates($company),
             'companies' => $this->tallyCompanies($company),
-            'data' => TallySyncRequest::query()
-                ->where('company_name', $company)
-                ->with('requester:id,name')
-                ->latest('id')
-                ->limit(25)
-                ->get(),
+            'data' => $requests->items(),
+            'current_page' => $requests->currentPage(),
+            'last_page' => $requests->lastPage(),
+            'total' => $requests->total(),
         ]);
     }
 
@@ -157,7 +190,7 @@ class TallySyncRequestController extends Controller
 
     private function authorizeAdmin(Request $request): void
     {
-        abort_unless($request->user()->hasRole(PermissionResolver::SUPER_ADMIN), 403);
+        abort_unless($request->user()->isSuperAdmin() || $request->user()->can('tally-sync.access'), 403);
     }
 
     /** The company the agent reports for: the one that sent a heartbeat most recently. */

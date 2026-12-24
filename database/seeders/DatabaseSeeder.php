@@ -53,7 +53,7 @@ class DatabaseSeeder extends Seeder
         $this->makeUser('Sara Al-Mutairi', 'accountant@rehamfood.test', 'Accountant',
             ['scope_type' => 'company', 'scope_id' => $ksaCompany->id], companyId: $ksaCompany->id);
 
-        $this->makeUser('Lina Al-Shehri', 'sales.executive@rehamfood.test', 'Sales Executive',
+        $this->makeUser('Lina Al-Shehri', 'sales.executive@rehamfood.test', 'Sales & Marketing Manager',
             ['scope_type' => 'branch', 'scope_id' => $jeddah->id], companyId: $ksaCompany->id, branchId: $jeddah->id);
 
         $this->makeUser('Mona Al-Zahrani', 'invoicing.officer@rehamfood.test', 'Sales Invoicing Officer',

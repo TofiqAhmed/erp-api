@@ -63,6 +63,36 @@ class InventoryReportTest extends TestCase
         $this->getJson(self::URL.'?summary_only=1')->assertJsonCount(0, 'products')->assertJsonPath('summary.products.total', 2);
     }
 
+    public function test_details_list_the_lines_behind_a_product(): void
+    {
+        $this->actingAsUserOf($this->ksa, 'reports.inventory');
+        $rice = collect($this->getJson(self::URL)->json('products'))->firstWhere('product.part_no', '!=', '101004')['product']['id'];
+        $url = self::URL.'/details?from='.today()->subDays(29)->toDateString().'&to='.today()->toDateString();
+
+        $response = $this->getJson("$url&product_id=$rice")->assertOk()
+            ->assertJsonPath('totals', ['in' => 40, 'out' => 30, 'vouchers' => 2])
+            ->assertJsonPath('rows_total', 2)
+            ->assertJsonPath('rows.0.in', 40)
+            ->assertJsonPath('rows.0.amount', 500)
+            // Prices sold at and customers belong to the sales report.
+            ->assertJsonPath('rows.1.out', 30)
+            ->assertJsonPath('rows.1.amount', null)
+            ->assertJsonPath('rows.1.party', null);
+        $this->assertSame($rice, $response->json('rows.0.product_id'));
+
+        $this->getJson("$url&product_id=$rice&sort=out&direction=desc")->assertJsonPath('rows.0.out', 30);
+        $this->getJson("$url&kind=sales")->assertJsonCount(2, 'rows')->assertJsonPath('totals.out', 90);
+        $this->getJson("$url&kind=purchases")->assertJsonCount(1, 'rows');
+        $this->getJson("$url&kind=other")->assertJsonCount(0, 'rows');
+        $this->getJson("$url&product_id=999999")->assertOk()->assertJsonCount(0, 'rows');
+
+        $this->actingAsUserOf($this->ksa, 'reports.inventory', 'reports.sales');
+        $this->assertEquals(100, $this->getJson("$url&product_id=$rice&kind=sales")->json('rows.0.amount'));
+
+        $this->actingAsUserOf($this->uae, 'reports.inventory');
+        $this->getJson($url)->assertOk()->assertJsonCount(0, 'rows');
+    }
+
     public function test_users_of_another_company_see_an_empty_report(): void
     {
         $this->actingAsUserOf($this->uae, 'reports.inventory', 'inventory.view');

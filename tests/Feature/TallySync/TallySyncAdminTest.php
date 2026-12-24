@@ -3,6 +3,9 @@
 namespace Tests\Feature\TallySync;
 
 use App\Models\User;
+use App\Modules\TallySync\Models\TallyMaster;
+use App\Modules\TallySync\Models\TallySyncBatch;
+use App\Modules\TallySync\Models\TallySyncEvent;
 use App\Modules\TallySync\Models\TallyVoucher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
@@ -101,6 +104,51 @@ class TallySyncAdminTest extends TestCase
             ->assertJsonPath('data.0.record_count', 1);
     }
 
+    public function test_every_list_can_be_sorted_and_filtered(): void
+    {
+        $company = ['company_name' => self::COMPANY];
+        foreach ([['9', 'Zain', 20, false, false], ['10', 'Ahmed', 100, true, false], ['8', 'Musa', 3, false, true]] as $i => [$number, $party, $amount, $cancelled, $removed]) {
+            TallyVoucher::query()->create([...$company, 'guid' => "v-{$i}", 'alter_id' => $i, 'voucher_type' => 'Sales', 'voucher_number' => $number, 'voucher_date' => '2026-12-0'.($i + 1), 'party_ledger' => $party, 'amount_raw' => (string) $amount, 'amount' => $amount, 'is_cancelled' => $cancelled, 'deleted_in_tally' => $removed, 'synced_at' => now(), 'payload' => []]);
+        }
+        foreach ([['Cash', 'B', 5, false], ['Bank', 'C', 50, true], ['Drawings', 'A', 7, false]] as $i => [$name, $parent, $opening, $removed]) {
+            TallyMaster::query()->create([...$company, 'entity' => 'ledger', 'guid' => "m-{$i}", 'alter_id' => $i, 'name' => $name, 'parent' => $parent, 'opening_balance' => $opening, 'deleted_in_tally' => $removed, 'synced_at' => now(), 'payload' => []]);
+        }
+        // 21:30 UTC on the 22nd is already the 23rd in Riyadh.
+        foreach ([['voucher', 5, '2026-12-22 20:00:00'], ['ledger', 200, '2026-12-22 21:30:00'], ['voucher', 90, '2026-12-23 21:30:00']] as [$entity, $count, $at]) {
+            TallySyncBatch::query()->create([...$company, 'batch_uuid' => (string) Str::uuid(), 'entity' => $entity, 'record_count' => $count, 'received_at' => $at]);
+            TallySyncEvent::query()->insert([...$company, 'level' => 'info', 'message' => "sent {$entity} {$count}", 'occurred_at' => $at]);
+        }
+        Sanctum::actingAs($this->superAdmin());
+
+        $list = fn (string $path, array $query, string $field): array => $this->getJson("/api/v1/tally-sync-admin/{$path}?".http_build_query([...$company, ...$query]))->assertOk()->json("data.*.{$field}");
+        $riyadh23 = ['since' => '2026-12-22T21:00:00.000Z', 'before' => '2026-12-23T21:00:00.000Z'];
+
+        $this->assertSame(['8', '10', '9'], $list('vouchers', [], 'voucher_number'));
+        $this->assertSame(['8', '9', '10'], $list('vouchers', ['sort' => 'number', 'direction' => 'asc'], 'voucher_number'));
+        $this->assertSame(['10', '9', '8'], $list('vouchers', ['sort' => 'amount', 'direction' => 'desc'], 'voucher_number'));
+        $this->assertSame(['Ahmed', 'Musa', 'Zain'], $list('vouchers', ['sort' => 'party', 'direction' => 'asc'], 'party_ledger'));
+        $this->assertSame(['9'], $list('vouchers', ['status' => 'active'], 'voucher_number'));
+        $this->assertSame(['10'], $list('vouchers', ['status' => 'cancelled'], 'voucher_number'));
+        $this->assertSame(['8'], $list('vouchers', ['status' => 'removed'], 'voucher_number'));
+
+        $this->assertSame(['Bank', 'Cash', 'Drawings'], $list('masters', ['entity' => 'ledger'], 'name'));
+        $this->assertSame(['Bank', 'Drawings', 'Cash'], $list('masters', ['entity' => 'ledger', 'sort' => 'opening', 'direction' => 'desc'], 'name'));
+        $this->assertSame(['Bank'], $list('masters', ['entity' => 'ledger', 'deleted' => 1], 'name'));
+        $this->assertSame(['Cash', 'Drawings'], $list('masters', ['entity' => 'ledger', 'deleted' => 0], 'name'));
+
+        $this->assertSame([90, 200, 5], $list('batches', [], 'record_count'));
+        $this->assertSame([5, 90, 200], $list('batches', ['sort' => 'records', 'direction' => 'asc'], 'record_count'));
+        $this->assertSame([90, 5], $list('batches', ['entity' => 'voucher'], 'record_count'));
+        $this->assertSame([200], $list('batches', $riyadh23, 'record_count'));
+
+        $this->assertSame(['sent ledger 200', 'sent voucher 5', 'sent voucher 90'], $list('events', ['sort' => 'message', 'direction' => 'asc'], 'message'));
+        $this->assertSame(['sent ledger 200'], $list('events', $riyadh23, 'message'));
+        $this->assertSame(['sent voucher 90', 'sent voucher 5'], $list('events', ['search' => 'voucher'], 'message'));
+
+        $this->getJson('/api/v1/tally-sync-admin/vouchers?sort=payload')->assertUnprocessable();
+        $this->getJson('/api/v1/tally-sync-admin/batches?direction=sideways')->assertUnprocessable();
+    }
+
     public function test_with_no_agent_yet_the_overview_is_empty(): void
     {
         Sanctum::actingAs($this->superAdmin());
@@ -124,6 +172,29 @@ class TallySyncAdminTest extends TestCase
             'company_name' => self::COMPANY,
             'events' => [['level' => 'loud', 'message' => 'x', 'at' => '2026-12-20T01:00:00Z']],
         ], $this->agentHeaders())->assertUnprocessable();
+    }
+
+    public function test_lists_narrow_to_one_exact_name_and_the_cancelled_count_matches_its_list(): void
+    {
+        Sanctum::actingAs($this->superAdmin());
+        $voucher = fn (string $guid, string $party, array $more = []) => TallyVoucher::query()->create(['company_name' => self::COMPANY, 'guid' => $guid, 'alter_id' => 1, 'voucher_type' => 'Sales', 'voucher_number' => $guid, 'voucher_date' => '2026-12-01', 'party_ledger' => $party, 'synced_at' => now(), 'payload' => [], ...$more]);
+        $voucher('n-1', 'Ali');
+        $voucher('n-2', 'Ali Traders', ['is_cancelled' => true]);
+        $voucher('n-3', 'Ali', ['is_cancelled' => true, 'deleted_in_tally' => true]);
+        foreach ([['Ali', 'Debtors'], ['Ali Traders', 'Debtors'], ['Bank', 'Banks']] as [$name, $parent]) {
+            TallyMaster::query()->create(['company_name' => self::COMPANY, 'entity' => 'ledger', 'guid' => "g-{$name}", 'alter_id' => 1, 'name' => $name, 'parent' => $parent, 'synced_at' => now(), 'payload' => []]);
+        }
+        $at = '&company_name='.urlencode(self::COMPANY);
+
+        $this->getJson('/api/v1/tally-sync-admin/vouchers?party=Ali'.$at)->assertOk()->assertJsonPath('total', 2);
+        $this->getJson('/api/v1/tally-sync-admin/vouchers?search=Ali'.$at)->assertJsonPath('total', 3);
+        $this->getJson('/api/v1/tally-sync-admin/masters?entity=ledger&name=Ali'.$at)->assertOk()->assertJsonPath('total', 1);
+        $this->getJson('/api/v1/tally-sync-admin/masters?entity=ledger&parent=Debtors'.$at)->assertJsonPath('total', 2);
+
+        // Cancelled and then removed from Tally: counted once, as removed.
+        $this->getJson('/api/v1/tally-sync-admin/vouchers?status=cancelled'.$at)->assertJsonPath('total', 1);
+        $this->getJson('/api/v1/tally-sync-admin/overview?company_name='.urlencode(self::COMPANY))
+            ->assertJsonPath('vouchers.cancelled', 1)->assertJsonPath('vouchers.deleted_in_tally', 1);
     }
 
     public function test_only_super_admin_may_look(): void

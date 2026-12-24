@@ -28,9 +28,9 @@ class OperationalRolesTest extends TestCase
     public static function roles(): array
     {
         return [
-            'Sales Executive' => ['Sales Executive', ['products.view', 'reports.view', 'reports.orders', 'reports.sales', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers']],
-            'Sales Invoicing Officer' => ['Sales Invoicing Officer', ['sales.view', 'sales.import', 'shipments.view', 'reports.view', 'reports.orders', 'reports.sales', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers']],
-            'Cash Officer' => ['Cash Officer', ['sales.view', 'purchase-orders.view', 'reports.view', 'reports.orders', 'reports.sales', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers']],
+            'Sales & Marketing Manager' => ['Sales & Marketing Manager', ['products.view', 'reports.view', 'reports.orders', 'reports.sales', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers']],
+            'Sales Invoicing Officer' => ['Sales Invoicing Officer', ['shipments.view', 'reports.view', 'reports.orders', 'reports.sales', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers']],
+            'Cash Officer' => ['Cash Officer', ['purchase-orders.view', 'reports.view', 'reports.orders', 'reports.sales', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers']],
             'Warehouse Staff' => ['Warehouse Staff', ['inventory.view', 'inventory.receive']],
             'Driver' => ['Driver', ['shipments.view']],
             'Data Entry Operator' => ['Data Entry Operator', ['suppliers.view', 'products.view', 'purchase-orders.view', 'purchase-orders.create', 'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive', 'quotes.view', 'quotes.manage']],
@@ -52,19 +52,17 @@ class OperationalRolesTest extends TestCase
         );
     }
 
-    public function test_the_invoicing_officer_reaches_sales_without_inventory(): void
+    public function test_the_invoicing_officer_reaches_the_sales_report_without_inventory(): void
     {
         $officer = User::factory()->create();
         $officer->assignRole('Sales Invoicing Officer');
         OrgScopeAssignment::create(['user_id' => $officer->id, 'scope_type' => 'global']);
         Sanctum::actingAs($officer);
 
-        $this->getJson('/api/v1/sales')->assertOk();
         $this->getJson('/api/v1/reports/sales')->assertOk();
         // The report opens with its own permission; the inventory pages stay closed.
         $this->getJson('/api/v1/reports/inventory')->assertOk();
         $this->assertFalse($officer->can('inventory.view'));
-        $this->assertFalse($officer->can('inventory.delete-sales'));
     }
 
     public function test_data_entry_operator_can_key_in_orders_but_not_approve_or_change_master_data(): void

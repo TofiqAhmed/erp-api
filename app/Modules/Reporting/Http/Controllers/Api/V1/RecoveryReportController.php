@@ -4,6 +4,7 @@ namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Modules\TallySync\Services\TallyCompanyContext;
+use App\Modules\TallySync\Services\TallyCustomerGroups;
 use App\Modules\TallySync\Services\TallyRecoveryReader;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -24,12 +25,19 @@ class RecoveryReportController extends Controller
 
     private const MAX_RECEIPTS = 1000;
 
+    /** What the receipts can be sorted by, with the row's value to sort on. */
+    private const RECEIPT_SORTS = [
+        'date' => 'date', 'voucher' => 'voucher_number', 'receipt' => 'receipt_no', 'customer' => 'customer',
+        'salesman' => 'salesman', 'mode' => 'mode', 'amount' => 'amount',
+    ];
+
     /** Money that no salesman brought in. */
     private const NOT_SALESMEN = [TallyRecoveryReader::OFFICE, TallyRecoveryReader::COUNTER, TallyRecoveryReader::UNASSIGNED];
 
     public function __construct(
         private readonly TallyCompanyContext $context,
         private readonly TallyRecoveryReader $reader,
+        private readonly TallyCustomerGroups $groups,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -45,6 +53,8 @@ class RecoveryReportController extends Controller
             'mode' => ['nullable', 'string', 'in:cash,bank'],
             'customer' => ['nullable', 'string', 'max:255'],
             'search' => ['nullable', 'string', 'max:255'],
+            'receipt_sort' => ['nullable', 'string', 'in:'.implode(',', array_keys(self::RECEIPT_SORTS))],
+            'direction' => ['nullable', 'string', 'in:asc,desc'],
         ]);
 
         $company = $this->context->tallyCompany();
@@ -71,9 +81,11 @@ class RecoveryReportController extends Controller
 
         $allCurrent = $this->reader->receipts($company, $from, $to);
         $allPrevious = $this->reader->receipts($company, $previousFrom, $previousTo);
-        $current = $this->filtered($allCurrent, $filters);
-        $previous = $this->filtered($allPrevious, $filters);
-        $receipts = $this->receiptRows($current);
+        $accounts = $this->groups->accountNumbers($company);
+        $current = $this->filtered($allCurrent, $filters, $accounts);
+        $previous = $this->filtered($allPrevious, $filters, $accounts);
+        // Sorted here, as only the first MAX_RECEIPTS are sent.
+        $receipts = $this->sorted($this->receiptRows($current), self::RECEIPT_SORTS[$filters['receipt_sort'] ?? 'date'], $filters['direction'] ?? 'desc');
 
         return response()->json([
             'period' => [
@@ -86,7 +98,7 @@ class RecoveryReportController extends Controller
             'summary' => $this->summary($current, $previous),
             'salesmen' => $this->salesmanRows($current, $previous),
             'daily' => $this->dailyRows($current),
-            'customers' => $this->customerRows($current),
+            'customers' => $this->customerRows($current, $accounts),
             'receipts' => $receipts->take(self::MAX_RECEIPTS),
             'receipts_total' => $receipts->count(),
             'discounts' => $this->discountRows($current),
@@ -98,15 +110,16 @@ class RecoveryReportController extends Controller
 
     /**
      * The receipts of the chosen salesmen, one way of paying, or the lines of
-     * one customer (by exact name) or whose customer or paper receipt number
-     * matches the search. When only some of
+     * one customer (by exact name) or whose customer, account number or
+     * paper receipt number matches the search. When only some of
      * a voucher's lines match, they take their share of its discount.
      *
      * @param  Collection<int, array<string, mixed>>  $receipts
      * @param  array<string, mixed>  $filters
+     * @param  array<string, string>  $accounts  Account number by customer
      * @return Collection<int, array<string, mixed>>
      */
-    private function filtered(Collection $receipts, array $filters): Collection
+    private function filtered(Collection $receipts, array $filters, array $accounts): Collection
     {
         $search = trim($filters['search'] ?? '');
         $customer = $filters['customer'] ?? null;
@@ -115,9 +128,9 @@ class RecoveryReportController extends Controller
             ->when($filters['salesman'] ?? null, fn (Collection $rows, array $salesmen) => $rows->whereIn('salesman', $salesmen))
             ->when($filters['mode'] ?? null, fn (Collection $rows, string $mode) => $rows->where('mode', $mode))
             ->when($search !== '' || $customer !== null, fn (Collection $rows) => $rows
-                ->map(function (array $receipt) use ($search, $customer): array {
+                ->map(function (array $receipt) use ($search, $customer, $accounts): array {
                     $lines = array_values(array_filter($receipt['lines'], fn (array $line): bool => ($customer === null || $line['customer'] === $customer)
-                        && ($search === '' || mb_stripos($line['customer'], $search) !== false || $line['receipt_no'] === $search)));
+                        && ($search === '' || mb_stripos($line['customer'], $search) !== false || $line['receipt_no'] === $search || ($accounts[$line['customer']] ?? null) === $search)));
                     $credited = array_sum(array_column($lines, 'amount'));
                     $share = $receipt['credited'] != 0 ? $credited / $receipt['credited'] : 0;
 
@@ -217,14 +230,16 @@ class RecoveryReportController extends Controller
      * One row per customer and salesman: another salesman may collect too.
      *
      * @param  Collection<int, array<string, mixed>>  $receipts
+     * @param  array<string, string>  $accounts  Account number by customer
      * @return Collection<int, array<string, mixed>>
      */
-    private function customerRows(Collection $receipts): Collection
+    private function customerRows(Collection $receipts, array $accounts): Collection
     {
         return $this->receiptRows($receipts)
             ->groupBy(fn (array $row): string => $row['salesman']."\0".$row['customer'])
             ->map(fn (Collection $rows): array => [
                 'customer' => $rows->first()['customer'],
+                'account_no' => $accounts[$rows->first()['customer']] ?? null,
                 'salesman' => $rows->first()['salesman'],
                 'receipts' => $rows->count(),
                 'cash' => round($rows->where('mode', 'cash')->sum('amount'), 2),
@@ -254,6 +269,28 @@ class RecoveryReportController extends Controller
             ], $receipt['lines']))
             ->sortByDesc('date')
             ->values();
+    }
+
+    /**
+     * Rows equal in the column stay latest first; a row with nothing in it
+     * comes last either way.
+     *
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function sorted(Collection $rows, string $column, string $direction): Collection
+    {
+        $sign = $direction === 'asc' ? 1 : -1;
+
+        return $rows->sort(function (array $a, array $b) use ($column, $sign): int {
+            [$left, $right] = [$a[$column], $b[$column]];
+
+            return match (true) {
+                $left === null || $right === null => ($left === null) <=> ($right === null),
+                is_string($left) => $sign * strnatcasecmp($left, $right),
+                default => $sign * ($left <=> $right),
+            };
+        })->values();
     }
 
     /**

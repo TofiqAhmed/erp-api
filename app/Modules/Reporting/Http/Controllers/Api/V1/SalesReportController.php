@@ -4,10 +4,11 @@ namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Inventory\Services\TallyProductLookup;
-use App\Modules\Procurement\Models\ProductCategory;
+use App\Modules\Reporting\Services\SalesReportBills;
 use App\Modules\TallySync\Models\TallySale;
 use App\Modules\TallySync\Models\TallyStockLine;
 use App\Modules\TallySync\Services\TallyCompanyContext;
+use App\Modules\TallySync\Services\TallyCustomerGroups;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -17,7 +18,8 @@ use Illuminate\Support\Collection;
 /**
  * Sales from the Tally invoices and sales returns the Tally sync brings in:
  * by day, voucher type, customer, category and product, compared with the
- * period of the same length right before.
+ * period of the same length right before. The voucher type, salesman and
+ * customer filters choose the bills every figure is made from.
  *
  * Bill totals include VAT, as Tally's do; product and category figures are
  * the item lines' amounts, before VAT. Tally's bills carry no cost of the
@@ -29,13 +31,15 @@ class SalesReportController extends Controller
 
     private const MAX_ROWS = 2000;
 
-    private const MAX_CUSTOMERS = 200;
+    private const MAX_CUSTOMERS = 5000;
 
     private const FILTERS = ['returns'];
 
     public function __construct(
         private readonly TallyCompanyContext $context,
         private readonly TallyProductLookup $products,
+        private readonly TallyCustomerGroups $groups,
+        private readonly SalesReportBills $bills,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -48,6 +52,7 @@ class SalesReportController extends Controller
             'to' => ['nullable', 'date', 'after_or_equal:from'],
             'filter' => ['nullable', 'string', 'in:'.implode(',', self::FILTERS)],
             'summary_only' => ['nullable', 'boolean'],
+            ...SalesReportBills::RULES,
         ]);
 
         $company = $this->context->tallyCompany();
@@ -65,9 +70,9 @@ class SalesReportController extends Controller
         $previousTo = $from->copy()->subDay();
         $previousFrom = $previousTo->copy()->subDays($length - 1);
 
-        $bills = fn (Carbon $start, Carbon $end): Builder => TallySale::query()
-            ->where('company_name', $company)
-            ->whereBetween('voucher_date', [$start->toDateString(), $end->toDateString()]);
+        $this->groups->load($company);
+        $bills = fn (Carbon $start, Carbon $end, bool $all = false): Builder => $this->bills
+            ->query($company, $start->toDateString(), $end->toDateString(), $all ? [] : $filters);
 
         $current = $this->totals($bills($from, $to));
         $previous = $this->totals($bills($previousFrom, $previousTo));
@@ -98,7 +103,7 @@ class SalesReportController extends Controller
             return response()->json([...$this->empty(), 'period' => $period, 'summary' => $summary, 'daily' => $daily->values()]);
         }
 
-        $products = $this->productRows($company, $from, $to);
+        $products = $this->productRows($company, $from, $to, $this->bills->isNarrowed($filters) ? $bills($from, $to) : null);
         $summary['products_sold'] = $products->where('qty', '>', 0)->count();
         $summary['products_returned'] = $products->where('returned_qty', '>', 0)->count();
 
@@ -112,7 +117,33 @@ class SalesReportController extends Controller
             'products' => ($filters['filter'] ?? null) === 'returns'
                 ? $products->where('returned_qty', '>', 0)->values()->take(self::MAX_ROWS)
                 : $products->take(self::MAX_ROWS),
+            'options' => $this->options($bills($from, $to, all: true)),
         ]);
+    }
+
+    /**
+     * What the period's bills can be filtered by. A bill made out to the cash
+     * ledger is on no customer's account, so it has no salesman.
+     *
+     * @param  Builder<TallySale>  $bills
+     * @return array{voucher_types: list<string>, salesmen: list<string>, customers: list<string>}
+     */
+    private function options(Builder $bills): array
+    {
+        $names = fn (string $column): Collection => (clone $bills)->toBase()
+            ->whereNotNull($column)->distinct()->orderBy($column)->pluck($column);
+
+        return [
+            'voucher_types' => $names('voucher_type')->all(),
+            'salesmen' => $names('party_ledger')
+                ->filter(fn (string $ledger): bool => $this->groups->isCustomer($ledger))
+                ->map(fn (string $ledger): string => $this->groups->holderOf($ledger))
+                ->unique()
+                ->sortBy(fn (string $name): array => [! $this->groups->isSalesman($name), $name])
+                ->values()
+                ->all(),
+            'customers' => $names('party')->all(),
+        ];
     }
 
     /**
@@ -130,6 +161,7 @@ class SalesReportController extends Controller
                 'products_sold' => 0, 'products_returned' => 0,
             ],
             'daily' => [], 'voucher_types' => [], 'customers' => [], 'categories' => [], 'products' => [],
+            'options' => ['voucher_types' => [], 'salesmen' => [], 'customers' => []],
         ];
     }
 
@@ -249,14 +281,16 @@ class SalesReportController extends Controller
     /**
      * One row per product sold or returned in the period, best seller first.
      *
+     * @param  Builder<TallySale>|null  $bills  Only these bills' lines (null = all).
      * @return Collection<int, array<string, mixed>>
      */
-    private function productRows(string $company, Carbon $from, Carbon $to): Collection
+    private function productRows(string $company, Carbon $from, Carbon $to, ?Builder $bills): Collection
     {
         $rows = TallyStockLine::query()
             ->where('company_name', $company)
             ->whereIn('base_type', TallySale::BASE_TYPES)
             ->whereBetween('voucher_date', [$from->toDateString(), $to->toDateString()])
+            ->when($bills, fn (Builder $query, Builder $only) => $query->whereIn('tally_voucher_id', $only->select('tally_voucher_id')))
             ->toBase()
             ->selectRaw("stock_item, max(unit) as unit, sum(case when base_type = 'Sales' then -qty else 0 end) as qty, sum(case when base_type = 'Sales' then amount else 0 end) as sales, sum(case when base_type = 'Sales' then 0 else qty end) as returned_qty, sum(case when base_type = 'Sales' then 0 else amount end) as returns, count(distinct case when base_type = 'Sales' then voucher_date end) as days")
             ->groupBy('stock_item')
@@ -274,7 +308,7 @@ class SalesReportController extends Controller
                 return [
                     'stock_item' => $row->stock_item,
                     'product' => $product?->only(['id', 'sku', 'part_no', 'name', 'unit']),
-                    'category' => $product?->category ? $this->mainCategory($product->category)->only(['id', 'name']) : null,
+                    'category' => $product?->category ? $this->bills->mainCategory($product->category)->only(['id', 'name']) : null,
                     'unit' => $row->unit,
                     'qty' => round($qty, 3),
                     'sales' => round((float) $row->sales, 2),
@@ -288,21 +322,6 @@ class SalesReportController extends Controller
             })
             ->sortByDesc('net')
             ->values();
-    }
-
-    /**
-     * The top-level category a product's category sits under.
-     */
-    private function mainCategory(ProductCategory $category): ProductCategory
-    {
-        $seen = [];
-
-        while ($category->parent_id !== null && $category->parent !== null && ! in_array($category->id, $seen, true)) {
-            $seen[] = $category->id;
-            $category = $category->parent;
-        }
-
-        return $category;
     }
 
     /**

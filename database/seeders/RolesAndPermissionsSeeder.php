@@ -19,13 +19,13 @@ class RolesAndPermissionsSeeder extends Seeder
         'products' => ['view', 'manage'],
         'purchase-orders' => ['view', 'create', 'manage', 'approve'],
         'shipments' => ['view', 'manage'],
-        'inventory' => ['view', 'receive', 'delete-sales'],
-        'reports' => ['view', 'orders', 'sales', 'recovery', 'inventory', 'payments', 'suppliers', 'bills-payable', 'employee-documents'],
-        'sales' => ['view', 'import'],
+        'inventory' => ['view', 'receive'],
+        'reports' => ['view', 'orders', 'sales', 'recovery', 'inventory', 'payments', 'suppliers', 'bills-payable', 'employee-documents', 'tally-sync'],
         'quotes' => ['view', 'manage'],
         'employees' => ['view', 'create', 'edit', 'delete'],
         'leaves' => ['view-requests', 'view-balances', 'view-rules', 'record-leave', 'edit-balances', 'edit-rules', 'approve'],
         'stock-counts' => ['view', 'count', 'manage', 'delete'],
+        'tally-sync' => ['access'],
     ];
 
     /**
@@ -60,7 +60,7 @@ class RolesAndPermissionsSeeder extends Seeder
         'Regional Director' => [
             'organization.manage-users', 'suppliers.view', 'products.view',
             'purchase-orders.view', 'purchase-orders.approve', 'shipments.view',
-            'inventory.view', 'sales.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'reports.bills-payable', 'reports.employee-documents', 'quotes.view',
+            'inventory.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'reports.bills-payable', 'reports.employee-documents', 'quotes.view',
         ],
         'Country Manager' => [
             'organization.manage-users', 'suppliers.view', 'products.view',
@@ -100,17 +100,17 @@ class RolesAndPermissionsSeeder extends Seeder
             'inventory.view', 'inventory.receive',
         ],
         'Labour' => [],
-        'Sales Executive' => [
+        'Sales & Marketing Manager' => [
             'products.view', 'reports.view', ...self::REPORT_PERMISSIONS,
         ],
-        'Salesman' => [
+        'Sales Executive' => [
             'products.view',
         ],
         'Sales Invoicing Officer' => [
-            'sales.view', 'sales.import', 'shipments.view', 'reports.view', ...self::REPORT_PERMISSIONS,
+            'shipments.view', 'reports.view', ...self::REPORT_PERMISSIONS,
         ],
         'Cash Officer' => [
-            'sales.view', 'purchase-orders.view', 'reports.view', ...self::REPORT_PERMISSIONS,
+            'purchase-orders.view', 'reports.view', ...self::REPORT_PERMISSIONS,
         ],
         'Driver' => [
             'shipments.view',
@@ -125,20 +125,25 @@ class RolesAndPermissionsSeeder extends Seeder
         // Reads what the books need: Tally sales and stock, orders, shipments,
         // suppliers, every money report and stock-count results.
         'Accountant' => [
-            'suppliers.view', 'products.view', 'purchase-orders.view', 'shipments.view', 'inventory.view', 'sales.view',
+            'suppliers.view', 'products.view', 'purchase-orders.view', 'shipments.view', 'inventory.view',
             'reports.view', ...self::REPORT_PERMISSIONS, 'reports.bills-payable', 'stock-counts.view',
         ],
         // An Accountant who also approves purchase orders and runs stock
         // counts, as the one who fixes stock in Tally after a count.
         'Executive Accountant' => [
             'suppliers.view', 'products.view', 'purchase-orders.view', 'purchase-orders.approve', 'shipments.view',
-            'inventory.view', 'sales.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'reports.bills-payable',
+            'inventory.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'reports.bills-payable',
             'stock-counts.view', 'stock-counts.manage',
         ],
 
         // Counts stock in the warehouse when a count is open, blind: never sees the system quantity.
         'Inventory Counter' => [
             'stock-counts.count',
+        ],
+
+        // The login left open on the Tally PC: the Tally Sync page and nothing else.
+        'Tally Agent' => [
+            'tally-sync.access',
         ],
     ];
 

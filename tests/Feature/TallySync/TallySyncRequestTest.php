@@ -174,4 +174,27 @@ class TallySyncRequestTest extends TestCase
         $this->postJson('/api/v1/tally-sync-admin/requests', ['from' => '2026-12-01', 'to' => '2026-12-02', 'run_at' => 'now'])->assertForbidden();
         $this->getJson('/api/v1/tally-sync/requests/next?company_name=x')->assertForbidden();
     }
+
+    public function test_the_requests_can_be_sorted_and_filtered(): void
+    {
+        $this->agentReportsIn($this->agentHeaders());
+        foreach ([['2026-12-01', '2026-12-05', 'now', 'done', 40, 'Zain'], ['2026-11-01', '2026-11-30', 'night', 'failed', 7, 'Ahmed'], ['2026-12-10', '2026-12-10', 'now', 'done', 300, 'Musa']] as [$from, $to, $runAt, $status, $vouchers, $name]) {
+            TallySyncRequest::query()->create([
+                'company_name' => self::COMPANY, 'tally_company' => self::COMPANY, 'from_date' => $from, 'to_date' => $to, 'run_at' => $runAt,
+                'status' => $status, 'days_total' => 1, 'vouchers_read' => $vouchers, 'requested_by' => User::factory()->create(['name' => $name])->id,
+            ]);
+        }
+        Sanctum::actingAs($this->superAdmin(), ['*']);
+
+        $read = fn (string $query): array => $this->getJson("/api/v1/tally-sync-admin/requests?{$query}")->assertOk()->json('data.*.vouchers_read');
+
+        $this->assertSame([300, 7, 40], $read(''));
+        $this->assertSame([7, 40, 300], $read('sort=vouchers&direction=asc'));
+        $this->assertSame([7, 40, 300], $read('sort=dates&direction=asc'));
+        $this->assertSame([7, 300, 40], $read('sort=requester&direction=asc'));
+        $this->assertSame([300, 40], $read('status=done'));
+        $this->assertSame([7], $read('run_at=night'));
+        $this->assertSame([40], $read('from=2026-12-05&to=2026-12-09'));
+        $this->getJson('/api/v1/tally-sync-admin/requests?sort=company_name')->assertUnprocessable();
+    }
 }

@@ -4,6 +4,7 @@ namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Modules\TallySync\Services\TallyCompanyContext;
+use App\Modules\TallySync\Services\TallyCustomerGroups;
 use App\Modules\TallySync\Services\TallyReceivables;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -20,6 +21,7 @@ class RecoveryOutstandingController extends Controller
     public function __construct(
         private readonly TallyCompanyContext $context,
         private readonly TallyReceivables $receivables,
+        private readonly TallyCustomerGroups $groups,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -41,11 +43,12 @@ class RecoveryOutstandingController extends Controller
         $all = $company === null || ! $this->context->canSee($request->user())
             ? collect()
             : $this->receivables->customers($company, Carbon::parse($filters['from']), Carbon::parse($filters['to']));
+        $accounts = $all->isEmpty() ? [] : $this->groups->accountNumbers($company);
 
         $rows = $all
             ->when($filters['salesman'] ?? null, fn (Collection $rows, array $salesmen) => $rows->whereIn('salesman', $salesmen))
             ->when($filters['customer'] ?? null, fn (Collection $rows, string $customer) => $rows->where('customer', $customer))
-            ->when($filters['search'] ?? null, fn (Collection $rows, string $search) => $rows->filter(fn (array $row): bool => mb_stripos($row['customer'], trim($search)) !== false));
+            ->when($filters['search'] ?? null, fn (Collection $rows, string $search) => $rows->filter(fn (array $row): bool => mb_stripos($row['customer'], trim($search)) !== false || ($accounts[$row['customer']] ?? null) === trim($search)));
 
         return response()->json([
             'summary' => $this->totals($rows),
@@ -61,6 +64,7 @@ class RecoveryOutstandingController extends Controller
             'customers' => $rows
                 ->filter(fn (array $row): bool => $row['outstanding'] != 0)
                 ->sortByDesc('outstanding')
+                ->map(fn (array $row): array => [...$row, 'account_no' => $accounts[$row['customer']] ?? null])
                 ->values(),
             'salesman_options' => $all->pluck('salesman')->unique()->sort()->values(),
         ]);

@@ -1,7 +1,6 @@
 <?php
 
 use App\Modules\Inventory\Http\Controllers\Api\V1\StockCountController;
-use App\Modules\Inventory\Http\Controllers\Api\V1\TallySaleController;
 use App\Modules\Inventory\Http\Controllers\Api\V1\TallyStockController;
 use App\Modules\Inventory\Http\Controllers\Api\V1\WarehouseController;
 use Illuminate\Support\Facades\Route;
@@ -10,10 +9,8 @@ Route::middleware('org-auth')->group(function (): void {
     Route::get('warehouses', [WarehouseController::class, 'index']);
     Route::post('warehouses', [WarehouseController::class, 'store']);
 
-    // Sales and stock come from the Tally vouchers the agent sends; nothing is entered here.
+    // Stock comes from the Tally vouchers the agent sends; nothing is entered here. Sales are read in the Sales report.
     Route::get('stock', [TallyStockController::class, 'index']);
-    Route::get('sales', [TallySaleController::class, 'index']);
-    Route::get('sales/{voucher}', [TallySaleController::class, 'show'])->whereNumber('voucher');
 
     // Physical stock counts, set against the Tally stock at the end of the count date.
     Route::get('stock-counts', [StockCountController::class, 'index']);

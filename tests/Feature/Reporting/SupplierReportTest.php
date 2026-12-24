@@ -144,6 +144,20 @@ class SupplierReportTest extends TestCase
         $this->assertSame(2.0, (float) $alphaRow['delivery']['avg_delay_days']);
         $this->assertSame(22.0, (float) $alphaRow['delivery']['avg_lead_days']);
         $this->assertArrayNotHasKey('order_list', $alphaRow);
+
+        // Its details add up to the row, and leave out the same orders.
+        $details = $this->getJson('/api/v1/reports/suppliers/'.$alpha->id)->assertOk()
+            ->assertJsonCount(2, 'orders')
+            ->assertJsonCount(2, 'payments')
+            ->assertJsonCount(2, 'shipments')
+            ->assertJsonCount(2, 'containers');
+        $this->assertEquals($alphaRow['purchases']['value_sar'], collect($details->json('orders'))->sum('value_sar'));
+        $this->assertEquals($alphaRow['payments']['outstanding_sar'], collect($details->json('orders'))->sum('balance_sar'));
+        $this->assertEquals($alphaRow['payments']['overdue_sar'], collect($details->json('orders'))->where('payment_overdue', true)->sum('balance_sar'));
+        $this->assertEquals($alphaRow['payments']['paid_sar'], collect($details->json('payments'))->sum('amount_sar'));
+        $arrived = collect($details->json('shipments'))->firstWhere('status', 'COMPLETE');
+        $this->assertSame([2, 22, [$delivered->id]], [$arrived['delay_days'], $arrived['lead_days'], $arrived['order_ids']]);
+        $this->assertSame(1, collect($details->json('shipments'))->where('is_overdue', true)->count());
     }
 
     public function test_filter_narrows_the_suppliers(): void
@@ -176,5 +190,6 @@ class SupplierReportTest extends TestCase
         Sanctum::actingAs($user);
 
         $this->getJson('/api/v1/reports/suppliers')->assertForbidden();
+        $this->getJson('/api/v1/reports/suppliers/1')->assertForbidden();
     }
 }

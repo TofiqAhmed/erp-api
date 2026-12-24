@@ -94,6 +94,8 @@ class InventoryReportController extends Controller
 
         return response()->json([
             'summary' => $summary,
+            // The days the 30-day figures cover, to open their details with.
+            'period' => ['from' => $windowFrom, 'to' => $today],
             'products' => $rows
                 ->when($filters['status'] ?? null, fn (Collection $rows, string $status) => $rows->where('status', $status))
                 ->when($filters['no_cost'] ?? false, fn (Collection $rows) => $rows->filter(fn (array $row) => $this->lacksCost($row)))

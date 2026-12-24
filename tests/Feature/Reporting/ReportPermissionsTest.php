@@ -22,10 +22,15 @@ class ReportPermissionsTest extends TestCase
         'recovery' => ['reports.recovery', 'reports/recovery'],
         'outstanding' => ['reports.recovery', 'reports/recovery/outstanding?from=2026-03-01&to=2026-03-31'],
         'inventory' => ['reports.inventory', 'reports/inventory'],
+        'inventory details' => ['reports.inventory', 'reports/inventory/details?from=2026-03-01&to=2026-03-31'],
+        'supplier details' => ['reports.suppliers', 'reports/suppliers/1'],
         'employee documents' => ['reports.employee-documents', 'reports/employee-documents'],
         'payments' => ['reports.payments', 'reports/payments'],
         'bills payable' => ['reports.bills-payable', 'reports/bills-payable'],
         'suppliers' => ['reports.suppliers', 'reports/suppliers'],
+        'tally sync' => ['reports.tally-sync', 'reports/tally-sync'],
+        'tally sync vouchers' => ['reports.tally-sync', 'tally-sync-admin/vouchers'],
+        'tally sync masters' => ['reports.tally-sync', 'tally-sync-admin/masters?entity=ledger'],
     ];
 
     protected function setUp(): void

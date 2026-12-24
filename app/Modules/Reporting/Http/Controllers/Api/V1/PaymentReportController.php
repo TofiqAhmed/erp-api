@@ -4,6 +4,7 @@ namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Procurement\Models\PurchaseOrder;
+use App\Modules\Procurement\Models\PurchaseOrderPayment;
 use App\Modules\Procurement\Services\PurchaseOrderPaymentSchedule;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -115,6 +116,13 @@ class PaymentReportController extends Controller
             'balance' => $balance,
             'balance_sar' => round($balance * (float) $order->exchange_rate_to_sar, 2),
             'payments_count' => $order->payments->count(),
+            'payments' => $order->payments->sortBy('payment_date')->map(fn (PurchaseOrderPayment $payment): array => [
+                'id' => $payment->id,
+                'date' => $payment->payment_date?->toDateString(),
+                'amount' => (float) $payment->amount,
+                'reason' => $payment->reason,
+                'reference' => $payment->reference,
+            ])->values()->all(),
             'last_payment_date' => $order->payments->max('payment_date')?->toDateString(),
             'due_date' => $due?->toDateString(),
             'days_to_due' => $daysToDue,

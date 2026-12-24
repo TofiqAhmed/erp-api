@@ -23,7 +23,7 @@ Route::prefix('tally-sync')->middleware(['auth:sanctum', EnsureTallySyncToken::c
     Route::post('requests/{syncRequest}/progress', [TallySyncRequestController::class, 'progress'])->whereNumber('syncRequest');
 });
 
-// Read-only views for the admin panel (Super Admin), on the normal user login.
+// The Tally Sync page (Super Admin or tally-sync.access), on the normal user login.
 Route::prefix('tally-sync-admin')->middleware('org-auth')->group(function (): void {
     Route::get('overview', [TallySyncAdminController::class, 'overview']);
     Route::get('events', [TallySyncAdminController::class, 'events']);

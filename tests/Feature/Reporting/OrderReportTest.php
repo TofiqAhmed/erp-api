@@ -133,6 +133,14 @@ class OrderReportTest extends TestCase
             ->assertJsonPath('orders.0.containers.not_yet_booked', 2);
 
         $this->assertCount(3, $response->json('containers'));
+        $response->assertJsonPath('orders.0.items', [['id' => $response->json('orders.0.items.0.id'), 'product' => 'Rice', 'unit' => 'KG', 'ordered' => 1000, 'shipped' => 600, 'balance' => 400]])
+            ->assertJsonCount(1, 'shipments')
+            ->assertJsonPath('shipments.0.bl_number', 'BL-PO-1')
+            ->assertJsonPath('shipments.0.is_overdue', true)
+            ->assertJsonPath('shipments.0.orders.0.po_number', 'PO-1')
+            ->assertJsonPath('containers.0.orders.0.id', $response->json('orders.0.id'))
+            ->assertJsonPath('shipments.0.containers', 3)
+            ->assertJsonPath('shipments.0.offloaded', 1);
     }
 
     public function test_container_status_filter_limits_orders_and_containers(): void

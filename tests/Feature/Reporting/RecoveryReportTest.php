@@ -141,6 +141,35 @@ class RecoveryReportTest extends TestCase
             ->assertJsonPath('receipts.*.customer', ['Bagala Two']);
     }
 
+    public function test_customers_show_the_account_number_kept_as_a_tally_alias(): void
+    {
+        foreach (['Bagala One' => ['Bagala One', 'بقالة', '1105381'], 'Bagala Two' => ['Bagala Two', '0504732268'], 'Walk-in' => ['Walk-in'], 'Rodina Rabigh' => ['Rodina Rabigh', '1105533 - RODINA']] as $name => $names) {
+            TallyMaster::query()->where('entity', 'ledger')->where('name', $name)->sole()->update(['payload' => ['language_names' => $names]]);
+        }
+        $this->actingAsUserOf(null, 'reports.recovery');
+
+        $accounts = collect($this->getJson(self::URL)->assertOk()->json('customers'))->pluck('account_no', 'customer');
+        $this->assertSame('1105381', $accounts['Bagala One']);
+        $this->assertNull($accounts['Bagala Two'], 'a mobile number is no account number');
+        $this->assertNull($accounts['Walk-in']);
+        $this->assertSame('1105533', $accounts['Rodina Rabigh']);
+
+        $this->getJson(self::URL.'&search=1105381')->assertOk()->assertJsonCount(2, 'receipts')->assertJsonPath('receipts.0.customer', 'Bagala One');
+        $this->getJson(str_replace('recovery?', 'recovery/outstanding?', self::URL).'&search=1105381')->assertOk()
+            ->assertJsonCount(1, 'customers')->assertJsonPath('customers.0.account_no', '1105381');
+    }
+
+    public function test_receipts_are_sorted_by_any_column_with_empty_ones_last(): void
+    {
+        $this->actingAsUserOf(null, 'reports.recovery');
+
+        $amounts = $this->getJson(self::URL.'&receipt_sort=amount&direction=asc')->assertOk()->json('receipts.*.amount');
+        $this->assertEquals([5, 50, 70, 100, 300, 500], $amounts);
+        $this->getJson(self::URL.'&receipt_sort=receipt&direction=asc')->assertJsonPath('receipts.*.receipt_no', ['92560', '92561', '92609', null, null, null]);
+        $this->getJson(self::URL.'&receipt_sort=receipt&direction=desc')->assertJsonPath('receipts.*.receipt_no', ['92609', '92561', '92560', null, null, null]);
+        $this->getJson(self::URL.'&receipt_sort=payload')->assertUnprocessable();
+    }
+
     public function test_one_customer_is_matched_by_exact_name(): void
     {
         $this->actingAsUserOf(null, 'reports.recovery', 'sales.view');
@@ -179,6 +208,7 @@ class RecoveryReportTest extends TestCase
             ->assertJsonPath('customers.0', [
                 'customer' => 'Bagala Two', 'salesman' => 'Noman', 'is_salesman' => true, 'opening' => 0, 'added' => 1000,
                 'cleared' => 300, 'outstanding' => 700, 'last_receipt' => '2026-03-10',
+                'account_no' => null,
             ])
             ->assertJsonPath('customers.1.customer', 'Bagala One')
             ->assertJsonPath('customers.1.opening', 1300)

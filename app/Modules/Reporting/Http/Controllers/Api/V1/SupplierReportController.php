@@ -3,8 +3,10 @@
 namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Modules\ImportExport\Models\Container;
 use App\Modules\ImportExport\Models\Shipment;
 use App\Modules\Procurement\Models\PurchaseOrder;
+use App\Modules\Procurement\Models\PurchaseOrderPayment;
 use App\Modules\Procurement\Services\PurchaseOrderPaymentSchedule;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
@@ -79,6 +81,81 @@ class SupplierReportController extends Controller
     }
 
     /**
+     * What one supplier's row is made of: its orders, payments, shipments and
+     * containers.
+     */
+    public function show(Request $request, int $supplier): JsonResponse
+    {
+        abort_unless($request->user()->can('reports.suppliers'), 403);
+
+        $today = today();
+        $orders = PurchaseOrder::query()
+            ->whereIn('status', self::PLACED_STATUSES)
+            ->where('supplier_id', $supplier)
+            ->with(['currency:id,code', 'payments', 'shipmentItems.shipment.containers'])
+            ->orderByDesc('order_date')
+            ->orderByDesc('id')
+            ->get();
+        $orderedOn = $this->orderedOn($orders);
+        $shipments = $orders->flatMap(fn (PurchaseOrder $order) => $order->shipmentItems->pluck('shipment')->filter())->unique('id')->values();
+        $orderIds = [];
+
+        foreach ($orders as $order) {
+            foreach ($order->shipmentItems->pluck('shipment')->filter()->unique('id') as $shipment) {
+                $orderIds[$shipment->id][] = $order->id;
+            }
+        }
+
+        return response()->json([
+            'orders' => $orders->map(fn (PurchaseOrder $order): array => [
+                'id' => $order->id,
+                'po_number' => $order->po_number,
+                'status' => $order->status,
+                'open' => in_array($order->status, self::OPEN_STATUSES, true),
+                'order_date' => $order->order_date?->toDateString(),
+                'due_date' => $this->schedule->dueDate($order)?->toDateString(),
+                'value_sar' => round((float) $order->total_sar_amount, 2),
+                ...$this->orderRow($order, $today),
+            ])->values(),
+            'payments' => $orders->flatMap(fn (PurchaseOrder $order) => $order->payments->map(fn (PurchaseOrderPayment $payment): array => [
+                'id' => $payment->id,
+                'date' => $payment->payment_date?->toDateString(),
+                'order_id' => $order->id,
+                'currency' => $order->currency?->code,
+                'amount' => (float) $payment->amount,
+                'amount_sar' => round((float) $payment->amount * (float) $order->exchange_rate_to_sar, 2),
+                'reason' => $payment->reason,
+                'reference' => $payment->reference,
+            ]))->sortByDesc('date')->values(),
+            'shipments' => $shipments->map(function (Shipment $shipment) use ($orderedOn, $orderIds, $today): array {
+                $timing = $this->timing($shipment, $orderedOn);
+
+                return [
+                    'id' => $shipment->id,
+                    'bl_number' => $shipment->bl_number,
+                    'status' => $shipment->status,
+                    'order_ids' => $orderIds[$shipment->id],
+                    'eta_date' => $shipment->eta_date?->toDateString(),
+                    'is_overdue' => $this->isOverdue($shipment, $today),
+                    ...$timing,
+                    'arrived' => $timing['arrived']?->toDateString(),
+                    'containers' => $shipment->containers->count(),
+                ];
+            }),
+            'containers' => $shipments->flatMap(fn (Shipment $shipment) => $shipment->containers->map(fn (Container $container): array => [
+                'id' => $container->id,
+                'container_number' => $container->container_number,
+                'status' => $container->status,
+                'bl_number' => $shipment->bl_number,
+                'order_ids' => $orderIds[$shipment->id],
+                'declared_qty' => (float) $container->qty_declared,
+                'offloaded_qty' => (float) $container->qty_offloaded,
+                'unloaded_at' => $container->unloaded_at?->toDateString(),
+            ]))->values(),
+        ]);
+    }
+
+    /**
      * @param  array<string, mixed>  $row
      */
     private function matches(array $row, string $filter): bool
@@ -106,17 +183,6 @@ class SupplierReportController extends Controller
         $shipments = $orders
             ->flatMap(fn (PurchaseOrder $order) => $order->shipmentItems->pluck('shipment')->filter())
             ->unique('id');
-
-        // The earliest order date a shipment carries items for, to time its lead.
-        $orderedOn = [];
-
-        foreach ($orders as $order) {
-            foreach ($order->shipmentItems->pluck('shipment')->filter()->unique('id') as $shipment) {
-                $orderedOn[$shipment->id] = isset($orderedOn[$shipment->id])
-                    ? $orderedOn[$shipment->id]->min($order->order_date)
-                    : $order->order_date;
-            }
-        }
 
         $containers = $shipments->flatMap(fn (Shipment $shipment) => $shipment->containers)->unique('id');
 
@@ -153,7 +219,49 @@ class SupplierReportController extends Controller
                 'complete' => $containers->where('status', 'COMPLETE')->count(),
                 'excess' => $containers->where('status', 'EXCESS')->count(),
             ],
-            'delivery' => $this->delivery($shipments, $orderedOn),
+            'delivery' => $this->delivery($shipments, $this->orderedOn($orders)),
+        ];
+    }
+
+    /**
+     * The earliest order date each shipment carries items for, to time its lead.
+     *
+     * @param  Collection<int, PurchaseOrder>  $orders
+     * @return array<int, Carbon>
+     */
+    private function orderedOn(Collection $orders): array
+    {
+        $orderedOn = [];
+
+        foreach ($orders as $order) {
+            foreach ($order->shipmentItems->pluck('shipment')->filter()->unique('id') as $shipment) {
+                $orderedOn[$shipment->id] = isset($orderedOn[$shipment->id])
+                    ? $orderedOn[$shipment->id]->min($order->order_date)
+                    : $order->order_date;
+            }
+        }
+
+        return $orderedOn;
+    }
+
+    /**
+     * When a completed shipment arrived, against its ETA and its order date.
+     *
+     * @param  array<int, Carbon>  $orderedOn
+     * @return array{arrived: Carbon|null, delay_days: int|null, lead_days: int|null}
+     */
+    private function timing(Shipment $shipment, array $orderedOn): array
+    {
+        $arrived = $shipment->status === 'COMPLETE' ? $shipment->containers->pluck('unloaded_at')->filter()->max() : null;
+
+        return [
+            'arrived' => $arrived,
+            'delay_days' => $arrived !== null && $shipment->eta_date !== null
+                ? (int) $shipment->eta_date->startOfDay()->diffInDays($arrived->copy()->startOfDay(), false)
+                : null,
+            'lead_days' => $arrived !== null && isset($orderedOn[$shipment->id])
+                ? (int) $orderedOn[$shipment->id]->startOfDay()->diffInDays($arrived->copy()->startOfDay(), false)
+                : null,
         ];
     }
 
@@ -166,19 +274,7 @@ class SupplierReportController extends Controller
      */
     private function delivery(Collection $shipments, array $orderedOn): array
     {
-        $completed = $shipments->where('status', 'COMPLETE')->map(function (Shipment $shipment) use ($orderedOn): array {
-            $arrived = $shipment->containers->pluck('unloaded_at')->filter()->max();
-
-            return [
-                'arrived' => $arrived,
-                'delay_days' => $arrived !== null && $shipment->eta_date !== null
-                    ? (int) $shipment->eta_date->startOfDay()->diffInDays($arrived->copy()->startOfDay(), false)
-                    : null,
-                'lead_days' => $arrived !== null && isset($orderedOn[$shipment->id])
-                    ? (int) $orderedOn[$shipment->id]->startOfDay()->diffInDays($arrived->copy()->startOfDay(), false)
-                    : null,
-            ];
-        });
+        $completed = $shipments->where('status', 'COMPLETE')->map(fn (Shipment $shipment): array => $this->timing($shipment, $orderedOn));
 
         $timed = $completed->whereNotNull('delay_days');
         $onTime = $timed->where('delay_days', '<=', 0)->count();

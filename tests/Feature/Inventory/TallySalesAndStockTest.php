@@ -2,8 +2,8 @@
 
 namespace Tests\Feature\Inventory;
 
+use App\Modules\TallySync\Models\TallySale;
 use App\Modules\TallySync\Models\TallyStockLine;
-use App\Modules\TallySync\Models\TallyVoucher;
 use App\Modules\TallySync\Services\TallySyncPresenceService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Feature\Concerns\BuildsTallyBook;
@@ -87,58 +87,35 @@ class TallySalesAndStockTest extends TestCase
         $this->getJson('/api/v1/stock?filter[search]=classic')->assertJsonCount(1, 'data')->assertJsonPath('data.0.product.part_no', '101003');
     }
 
-    public function test_sales_lists_invoices_and_returns_with_totals_and_filters(): void
+    public function test_invoices_and_returns_become_sales_with_their_totals(): void
     {
         $this->sampleBook();
-        $this->actingAsUserOf($this->ksa, 'sales.view');
 
-        $this->getJson('/api/v1/sales')->assertOk()
-            ->assertJsonCount(3, 'data', 'two sales and a return; the optional sale, purchase, order and journal are not sales')
-            ->assertJsonPath('data.0.voucher_number', 'RET-1')
-            ->assertJsonPath('data.0.kind', 'return')
-            ->assertJsonPath('data.0.party', 'Nabeel Traders')
-            ->assertJsonPath('meta.totals.sales', 345)
-            ->assertJsonPath('meta.totals.returns', 23)
-            ->assertJsonPath('meta.totals.net', 322)
-            ->assertJsonPath('meta.totals.invoices', 2);
+        $this->assertSame(3, TallySale::query()->count(), 'two sales and a return; the optional sale, purchase, order and journal are not sales');
+        $this->assertEquals(345, TallySale::query()->where('kind', TallySale::KIND_SALE)->sum('amount'));
 
-        $this->getJson('/api/v1/sales?filter[from]=2026-03-02&filter[to]=2026-03-02')->assertJsonCount(1, 'data')->assertJsonPath('meta.totals.sales', 230);
-        $this->getJson('/api/v1/sales?filter[kind][]=return')->assertJsonCount(1, 'data')->assertJsonPath('meta.totals.sales', 0);
-        $this->getJson('/api/v1/sales?filter[voucher_type][]=E CREDIT INVOICE')->assertJsonCount(1, 'data');
-        $this->getJson('/api/v1/sales?filter[search]=inv-2')->assertJsonCount(1, 'data');
-        $this->getJson('/api/v1/sales?filter[search]=nabeel')->assertJsonCount(3, 'data');
+        $return = TallySale::query()->where('kind', TallySale::KIND_RETURN)->sole();
+        $this->assertSame('RET-1', $return->voucher_number);
+        $this->assertSame('Nabeel Traders', $return->party);
+        $this->assertEquals(23, $return->amount);
+
+        $credit = TallySale::query()->where('voucher_type', 'E CREDIT INVOICE')->sole();
+        $this->assertEquals(15, $credit->vat);
+        $this->assertEquals(2, $credit->items);
     }
 
-    public function test_a_sale_shows_its_lines_with_the_erp_product(): void
-    {
-        $this->sampleBook();
-        $this->actingAsUserOf($this->ksa, 'sales.view');
-        $id = TallyVoucher::query()->where('guid', 'inv-2')->value('id');
-
-        $this->getJson("/api/v1/sales/{$id}")->assertOk()
-            ->assertJsonPath('voucher_type', 'E CREDIT INVOICE')
-            ->assertJsonPath('vat', 15)
-            ->assertJsonCount(2, 'lines')
-            ->assertJsonPath('lines.1.product.part_no', '101004')
-            ->assertJsonPath('lines.1.qty', 20)
-            ->assertJsonPath('lines.1.godown', 'Main Location');
-
-        $purchase = TallyVoucher::query()->where('guid', 'pur-1')->value('id');
-        $this->getJson("/api/v1/sales/{$purchase}")->assertNotFound();
-    }
-
-    public function test_tally_sales_and_stock_belong_to_the_erp_company_and_nothing_can_be_entered(): void
+    public function test_tally_stock_belongs_to_the_erp_company_and_nothing_can_be_entered(): void
     {
         $this->sampleBook();
 
-        $this->actingAsUserOf($this->uae, 'sales.view', 'inventory.view');
-        $this->getJson('/api/v1/sales')->assertForbidden();
+        $this->actingAsUserOf($this->uae, 'inventory.view');
         $this->getJson('/api/v1/stock')->assertForbidden();
 
-        $this->actingAsUserOf($this->ksa, 'sales.view');
+        $this->actingAsUserOf($this->ksa, 'reports.sales');
         $this->getJson('/api/v1/stock')->assertForbidden();
 
-        $this->actingAsUserOf(null, 'sales.view', 'inventory.view', 'inventory.receive', 'sales.import');
+        $this->actingAsUserOf(null, 'inventory.view', 'inventory.receive');
+        $this->getJson('/api/v1/sales')->assertNotFound();
         $this->postJson('/api/v1/sales/import')->assertNotFound();
         $this->postJson('/api/v1/sales/closed-days')->assertNotFound();
         $this->postJson('/api/v1/stock-summary-imports')->assertNotFound();
@@ -154,13 +131,13 @@ class TallySalesAndStockTest extends TestCase
         $cancelled = $this->voucher('inv-2', 'E CREDIT INVOICE', '2026-03-02', '230.00', [[self::RICE, '5.00 Bag', false]]);
         $this->send([[...$cancelled, 'alter_id' => 999999, 'is_cancelled' => true]]);
 
-        $this->actingAsUserOf(null, 'sales.view', 'inventory.view');
-        $this->getJson('/api/v1/sales')->assertJsonPath('meta.totals.invoices', 0);
+        $this->actingAsUserOf(null, 'inventory.view');
+        $this->assertSame(0, TallySale::query()->where('kind', TallySale::KIND_SALE)->count());
         $rice = collect($this->getJson('/api/v1/stock')->json('data'))->firstWhere('product.part_no', '101003');
         $this->assertEquals(139, $rice['closing'], '100 + 2 returned + 40 bought − 3 journalled out');
 
         // Found again the next night, inv-1 counts once more.
         app(TallySyncPresenceService::class)->markVouchers(self::COMPANY, '2026-03-01', ['inv-1']);
-        $this->getJson('/api/v1/sales')->assertJsonPath('meta.totals.invoices', 1);
+        $this->assertSame(1, TallySale::query()->where('kind', TallySale::KIND_SALE)->count());
     }
 }

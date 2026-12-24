@@ -108,6 +108,29 @@ class TallyCustomerGroups
     }
 
     /**
+     * Account numbers by ledger name. Tally has no field for one: the
+     * accountant types it as an alias of the ledger ("1105381"). Other ledgers
+     * have a mobile number or another name there, so only seven digits not
+     * starting with 0 count; a name may follow ("1105533 - RUMI").
+     *
+     * @return array<string, string>
+     */
+    public function accountNumbers(string $company): array
+    {
+        return TallyMaster::query()
+            ->where('company_name', $company)
+            ->where('entity', 'ledger')
+            ->toBase()
+            ->get(['name', 'payload->language_names as names'])
+            ->mapWithKeys(fn (object $ledger): array => [$ledger->name => collect((array) json_decode((string) $ledger->names, true))
+                ->reject(fn (mixed $alias): bool => ! is_string($alias) || $alias === $ledger->name)
+                ->map(fn (string $alias): ?string => preg_match('/^\s*([1-9]\d{6})(?!\d)/', $alias, $match) === 1 ? $match[1] : null)
+                ->first(fn (?string $number): bool => $number !== null)])
+            ->filter()
+            ->all();
+    }
+
+    /**
      * The ledger's group and every group above it, nearest first.
      *
      * @return list<string>
