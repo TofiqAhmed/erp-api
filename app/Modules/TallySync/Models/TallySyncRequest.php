@@ -13,6 +13,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 class TallySyncRequest extends Model
 {
+    /** Read the vouchers of these days and send what changed. */
+    public const FETCH = 'fetch';
+
+    /** Only compare: a light list of Tally's vouchers set against the ERP's. */
+    public const COMPARE = 'compare';
+
     public const RUN_NOW = 'now';
 
     public const RUN_AT_NIGHT = 'night';
@@ -31,7 +37,7 @@ class TallySyncRequest extends Model
     public const MAX_DAYS = 3660;
 
     protected $fillable = [
-        'company_name', 'tally_company', 'from_date', 'to_date', 'run_at', 'status', 'days_total', 'days_done',
+        'company_name', 'tally_company', 'kind', 'from_date', 'to_date', 'days', 'resend', 'fixes_request_id', 'run_at', 'status', 'days_total', 'days_done',
         'vouchers_read', 'message', 'requested_by', 'started_at', 'finished_at',
     ];
 
@@ -40,6 +46,8 @@ class TallySyncRequest extends Model
         return [
             'from_date' => 'date:Y-m-d',
             'to_date' => 'date:Y-m-d',
+            'days' => 'array',
+            'resend' => 'boolean',
             'days_total' => 'integer',
             'days_done' => 'integer',
             'vouchers_read' => 'integer',

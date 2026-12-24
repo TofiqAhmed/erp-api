@@ -20,7 +20,7 @@ class TallySyncPresenceService
      * @param  list<string>  $guids
      * @return array{marked_deleted: int, restored: int, existing: int}|null null when the list is empty but rows exist
      */
-    public function markVouchers(string $companyName, string $date, array $guids): ?array
+    public function markVouchers(string $companyName, string $date, array $guids, bool $confirmedEmpty = false): ?array
     {
         // A voucher found deleted, or back again, changes stock and sales at once.
         return $this->mark(
@@ -29,6 +29,7 @@ class TallySyncPresenceService
             fn (array $changed) => $this->stockAndSales->rewrite(
                 TallyVoucher::query()->whereIn('guid', $changed)->get(TallyStockAndSalesWriter::COLUMNS),
             ),
+            $confirmedEmpty,
         );
     }
 
@@ -50,13 +51,13 @@ class TallySyncPresenceService
      * @param  (callable(list<string>): void)|null  $afterChange  Given the GUIDs flagged or restored
      * @return array{marked_deleted: int, restored: int, existing: int}|null
      */
-    private function mark(Builder $scope, array $guids, ?callable $afterChange = null): ?array
+    private function mark(Builder $scope, array $guids, ?callable $afterChange = null, bool $confirmedEmpty = false): ?array
     {
         $held = (clone $scope)->pluck('deleted_in_tally', 'guid');
 
         // An empty list for a day that has rows is far more likely a failed read
         // than a day where everything was deleted, so it is refused.
-        if ($guids === [] && $held->isNotEmpty()) {
+        if ($guids === [] && ! $confirmedEmpty && $held->isNotEmpty()) {
             return null;
         }
 

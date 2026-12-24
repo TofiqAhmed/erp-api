@@ -20,6 +20,15 @@ class TallySyncRequestController extends Controller
 {
     // ---- admin (Super Admin or tally-sync.access, user login) ----------------------------
 
+    /** Agents from this version on can compare; an older one would take a comparison for a full read. */
+    private const COMPARING_AGENT = 2;
+
+    /** The most days one comparison may cover: a year. */
+    private const MAX_COMPARE_DAYS = 366;
+
+    /** Results of comparisons older than this are dropped. */
+    private const KEEP_COMPARISONS_DAYS = 60;
+
     /** What the requests can be sorted by, with the column to sort on ("requester" sorts by the user's name). */
     private const SORTS = [
         'asked' => 'id', 'dates' => 'from_date', 'run_at' => 'run_at', 'progress' => 'days_done', 'vouchers' => 'vouchers_read',
@@ -35,6 +44,7 @@ class TallySyncRequestController extends Controller
         $company = $this->company();
 
         $filters = $request->validate([
+            'kind' => ['nullable', Rule::in([TallySyncRequest::FETCH, TallySyncRequest::COMPARE])],
             'status' => ['nullable', Rule::in([
                 TallySyncRequest::PENDING, TallySyncRequest::RUNNING, TallySyncRequest::DONE, TallySyncRequest::FAILED, TallySyncRequest::CANCELLED,
             ])],
@@ -50,6 +60,7 @@ class TallySyncRequestController extends Controller
 
         $requests = TallySyncRequest::query()
             ->where('company_name', $company)
+            ->when($filters['kind'] ?? null, fn ($query, string $kind) => $query->where('kind', $kind))
             ->when($filters['status'] ?? null, fn ($query, string $status) => $query->where('status', $status))
             ->when($filters['run_at'] ?? null, fn ($query, string $runAt) => $query->where('run_at', $runAt))
             ->when($filters['from'] ?? null, fn ($query, string $from) => $query->whereDate('to_date', '>=', $from))
@@ -67,6 +78,12 @@ class TallySyncRequestController extends Controller
             'company_name' => $company,
             'tally' => $this->tallyDates($company),
             'companies' => $this->tallyCompanies($company),
+            'can_compare' => $this->canCompare($company),
+            // How long the last ones took, for telling how long the next will take.
+            'pace' => [
+                'compare_seconds_per_day' => $this->secondsPerDay($company, TallySyncRequest::COMPARE),
+                'fetch_seconds_per_day' => $this->secondsPerDay($company, TallySyncRequest::FETCH),
+            ],
             'data' => $requests->items(),
             'current_page' => $requests->currentPage(),
             'last_page' => $requests->lastPage(),
@@ -85,7 +102,10 @@ class TallySyncRequestController extends Controller
             'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from', 'before_or_equal:today'],
             'run_at' => ['required', Rule::in([TallySyncRequest::RUN_NOW, TallySyncRequest::RUN_AT_NIGHT])],
             'tally_company' => ['nullable', 'string', 'max:255'],
+            'kind' => ['nullable', Rule::in([TallySyncRequest::FETCH, TallySyncRequest::COMPARE])],
         ]);
+        $comparing = ($validated['kind'] ?? null) === TallySyncRequest::COMPARE;
+        abort_if($comparing && ! $this->canCompare($company), 422, 'The agent on the Tally computer is an older version that cannot compare. Install the new one first.');
 
         // Another company open in Tally (an older year's books) is read under its own name.
         $companies = collect($this->tallyCompanies($company))->keyBy('name');
@@ -107,13 +127,20 @@ class TallySyncRequestController extends Controller
         $fromDate = $tally['books_from'] !== null && $validated['from'] < $tally['books_from'] ? $tally['books_from'] : $validated['from'];
         $days = (int) CarbonImmutable::parse($fromDate)->diffInDays(CarbonImmutable::parse($validated['to'])) + 1;
 
-        if ($days > TallySyncRequest::MAX_DAYS) {
-            throw ValidationException::withMessages(['from' => 'Ask for at most '.TallySyncRequest::MAX_DAYS.' days at a time.']);
+        $most = $comparing ? self::MAX_COMPARE_DAYS : TallySyncRequest::MAX_DAYS;
+        if ($days > $most) {
+            throw ValidationException::withMessages(['from' => "Ask for at most {$most} days at a time."]);
+        }
+
+        if ($comparing) {
+            TallySyncRequest::query()->where('kind', TallySyncRequest::COMPARE)
+                ->where('finished_at', '<', now()->subDays(self::KEEP_COMPARISONS_DAYS))->delete();
         }
 
         $syncRequest = TallySyncRequest::query()->create([
             'company_name' => $company,
             'tally_company' => $target,
+            'kind' => $comparing ? TallySyncRequest::COMPARE : TallySyncRequest::FETCH,
             'from_date' => $fromDate,
             'to_date' => $validated['to'],
             'run_at' => $validated['run_at'],
@@ -143,17 +170,26 @@ class TallySyncRequestController extends Controller
 
     /**
      * The request the agent should work on: one it already started, else the oldest waiting one.
+     *
+     * An agent that can compare says so, and gets comparisons and requests for single days too; an older one would
+     * read the whole range for those. By day it also asks for "now" ones only, so one kept for the night holds up nothing.
      */
     public function next(Request $request): JsonResponse
     {
-        $validated = $request->validate(['company_name' => ['required', 'string', 'max:255']]);
+        $validated = $request->validate([
+            'company_name' => ['required', 'string', 'max:255'],
+            'can_compare' => ['nullable', 'boolean'],
+            'now_only' => ['nullable', 'boolean'],
+        ]);
 
         $next = TallySyncRequest::query()
             ->where('company_name', $validated['company_name'])
             ->whereIn('status', [TallySyncRequest::RUNNING, TallySyncRequest::PENDING])
+            ->unless($validated['can_compare'] ?? false, fn ($query) => $query->where('kind', TallySyncRequest::FETCH)->whereNull('days'))
+            ->when($validated['now_only'] ?? false, fn ($query) => $query->where('run_at', TallySyncRequest::RUN_NOW))
             ->orderByRaw('status = ? desc', [TallySyncRequest::RUNNING])
             ->orderBy('id')
-            ->first(['id', 'tally_company', 'from_date', 'to_date', 'run_at', 'status', 'days_total', 'days_done', 'vouchers_read']);
+            ->first(['id', 'tally_company', 'kind', 'from_date', 'to_date', 'days', 'resend', 'run_at', 'status', 'days_total', 'days_done', 'vouchers_read']);
 
         return response()->json(['data' => $next]);
     }
@@ -240,17 +276,49 @@ class TallySyncRequestController extends Controller
     }
 
     /**
+     * The usual time one day takes, from the last finished requests: the middle one, so a run that was paused for
+     * long does not count. Short ones say little, as starting up is most of their time.
+     */
+    private function secondsPerDay(?string $company, string $kind): ?float
+    {
+        return TallySyncRequest::query()
+            ->where('company_name', $company)->where('kind', $kind)->where('status', TallySyncRequest::DONE)
+            ->where('days_total', '>=', $kind === TallySyncRequest::COMPARE ? 7 : 2)
+            ->whereNotNull('started_at')->whereNotNull('finished_at')
+            ->latest('id')->limit(9)->get(['started_at', 'finished_at', 'days_total'])
+            ->map(fn (TallySyncRequest $done): float => $done->started_at->diffInSeconds($done->finished_at, true) / $done->days_total)
+            ->median();
+    }
+
+    private function canCompare(?string $company): bool
+    {
+        return (int) ($this->agentDetails($company)['version'] ?? 0) >= self::COMPARING_AGENT;
+    }
+
+    /**
      * @return array<string, mixed>
      */
     private function agentTally(?string $company): array
+    {
+        $tally = $this->agentDetails($company)['tally'] ?? [];
+
+        return is_array($tally) ? $tally : [];
+    }
+
+    /**
+     * What the agent last said about itself.
+     *
+     * @return array<string, mixed>
+     */
+    private function agentDetails(?string $company): array
     {
         $details = $company === null ? null : TallySyncState::query()
             ->where('company_name', $company)
             ->where('stream', TallySyncController::STREAM_AGENT)
             ->value('details');
-        $tally = is_string($details) ? (json_decode($details, true)['tally'] ?? []) : ($details['tally'] ?? []);
+        $details = is_string($details) ? json_decode($details, true) : $details;
 
-        return is_array($tally) ? $tally : [];
+        return is_array($details) ? $details : [];
     }
 
     private function isoDate(mixed $value): ?string

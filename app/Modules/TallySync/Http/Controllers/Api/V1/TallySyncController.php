@@ -107,13 +107,14 @@ class TallySyncController extends Controller
 
     /**
      * Flag vouchers of one date that Tally no longer lists. Refuses an empty
-     * list for a date that has rows, which is almost certainly a failed read.
+     * list for a date that has rows, which is almost certainly a failed read,
+     * unless the agent has checked it twice.
      */
     public function vouchersPresence(PresenceTallyVouchersRequest $request): JsonResponse
     {
         $data = $request->validated();
 
-        return $this->presenceResponse($this->presence->markVouchers($data['company_name'], $data['date'], $data['guids']));
+        return $this->presenceResponse($this->presence->markVouchers($data['company_name'], $data['date'], $data['guids'], (bool) ($data['confirmed_empty'] ?? false)));
     }
 
     public function mastersPresence(PresenceTallyMastersRequest $request): JsonResponse

@@ -27,6 +27,8 @@ class PresenceTallyVouchersRequest extends FormRequest
             'date' => ['required', 'date_format:Y-m-d'],
             'guids' => ['present', 'array', 'max:'.self::MAX_GUIDS],
             'guids.*' => ['required', 'string', 'max:255'],
+            // Two separate reads both found the day empty, so an empty list is the truth and no failed read.
+            'confirmed_empty' => ['sometimes', 'boolean'],
         ];
     }
 }
