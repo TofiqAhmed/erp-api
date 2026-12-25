@@ -253,6 +253,39 @@ class StockCountTest extends TestCase
         $this->putJson("/api/v1/products/{$product->id}", ['pcs_per_unit' => 40])->assertUnprocessable();
     }
 
+    public function test_a_sack_tally_knows_by_weight_is_compared_by_its_kilos_when_the_name_agrees(): void
+    {
+        $this->addPackedItems();
+        $sack = 'LEMON DRY SUMALI ( MEDIUM) 10 KG';
+        $packets = 'LEMON SALT 1 KG X 25';
+        $packs = 'BABA RICE 10 KG x 4 PC';
+        $differs = 'SUNFLOWER EGYPT 20 KG';
+
+        foreach ([$sack => '10', $packets => '25', $packs => '40', $differs => '25'] as $name => $kilos) {
+            $this->master('stock_item', $name, 'Rice', ['baseunits' => 'Bag', 'additionalunits' => 'Kg', 'denominator' => '1', 'conversion' => $kilos, 'openingbalance' => '129.30 Bag']);
+        }
+
+        app(TallyCatalogSyncService::class)->sync(self::COMPANY, true);
+        $id = $this->openCount();
+
+        Sanctum::actingAs($this->ali);
+
+        foreach ([$sack, $packets, $packs, $differs] as $name) {
+            $this->postJson("/api/v1/stock-counts/{$id}/entries", ['stock_item' => $name, 'qty' => 123, 'pcs' => 11])->assertCreated();
+        }
+
+        $rows = $this->rows($id);
+        // (123 x 10 + 11) / 10 = 124.1
+        $this->assertEquals([124.1, -5.2, 'short', 10], [$rows[$sack]['counted_qty'], $rows[$sack]['difference'], $rows[$sack]['status'], $rows[$sack]['pcs_per_unit']]);
+        $this->assertEquals([123.44, 25], [$rows[$packets]['counted_qty'], $rows[$packets]['pcs_per_unit']]);
+        $this->assertSame(['pack_size', 4], [$rows[$packs]['status'], $rows[$packs]['suggested_pcs_per_unit']]);
+        $this->assertSame('pack_size', $rows[$differs]['status']);
+
+        // A manager can still say otherwise.
+        $this->putJson("/api/v1/stock-counts/{$id}/pack-size", ['stock_item' => $sack, 'pcs_per_unit' => 20])->assertOk();
+        $this->assertEquals(123.55, $this->rows($id)[$sack]['counted_qty']);
+    }
+
     public function test_the_results_tell_where_items_were_counted_and_which_entries_lack_a_place(): void
     {
         $id = $this->openCount();

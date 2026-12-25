@@ -20,7 +20,8 @@ use Illuminate\Validation\ValidationException;
  * What an item counts at is the total of its entries in the last round it was
  * counted in, so a recount replaces the first count instead of adding to it.
  * Loose pieces count as their part of a full unit, by the pieces Tally says
- * a full one holds or, where it does not say, a manager confirmed.
+ * a full one holds or, where it does not say, a manager confirmed. For a sack
+ * known to Tally by its weight, they are its kilos.
  */
 class StockCountService
 {

@@ -10,8 +10,9 @@ use Illuminate\Support\Str;
 /**
  * How many pieces one unit of a product holds. Tally mostly says so: on the
  * stock item (1 Ctn = 48 Pcs) or in the unit itself ("Ctn of 48 Pcs"). Where
- * it does not, it is the size a manager confirmed on the product, and until
- * then it is not known.
+ * it does not, it is the size a manager confirmed on the product, else the
+ * kilos Tally gives a sack where the name bears them out. Failing all that it
+ * is not known.
  */
 class PackSizeService
 {
@@ -30,7 +31,7 @@ class PackSizeService
     private ?array $unitSizes = null;
 
     /**
-     * @var array<string, int>|null
+     * @var array<string, array<string, int>>|null
      */
     private ?array $itemSizes = null;
 
@@ -48,14 +49,14 @@ class PackSizeService
             return null;
         }
 
-        return $this->ofItem($product->tally_guid) ?? $this->ofUnit($product->unit);
+        return $this->ofItem($product->tally_guid, 'pcs') ?? $this->ofUnit($product->unit);
     }
 
     /**
      * From the stock item's alternate unit: `denominator` of its own unit is
-     * `conversion` pieces. A size of 1 is Tally's for "never filled in".
+     * `conversion` of the alternate, pieces or kilos. A size of 1 is Tally's for "never filled in".
      */
-    private function ofItem(?string $guid): ?int
+    private function ofItem(?string $guid, string $alternate): ?int
     {
         if ($this->itemSizes === null) {
             $this->itemSizes = [];
@@ -65,13 +66,15 @@ class PackSizeService
             foreach ($items as $item) {
                 $size = (float) $item->units > 0 ? (float) $item->pieces / (float) $item->units : 0.0;
 
-                if (Str::lower(trim((string) $item->unit)) === 'pcs' && $size >= self::MIN && floor($size) === $size) {
-                    $this->itemSizes[$item->guid] = (int) $size;
+                $unit = Str::lower(trim((string) $item->unit));
+
+                if (in_array($unit, ['pcs', 'kg'], true) && $size >= self::MIN && floor($size) === $size) {
+                    $this->itemSizes[$unit][$item->guid] = (int) $size;
                 }
             }
         }
 
-        return $this->itemSizes[(string) $guid] ?? null;
+        return $this->itemSizes[$alternate][(string) $guid] ?? null;
     }
 
     private function ofUnit(?string $unit): ?int
@@ -92,7 +95,31 @@ class PackSizeService
      */
     public function confirmed(?Product $product): ?int
     {
-        return $this->fixed($product) ?? $product?->pcs_per_unit;
+        return $this->fixed($product) ?? $product?->pcs_per_unit ?? $this->ofWeight($product);
+    }
+
+    /**
+     * The kilos in a full unit (1 Bag = 10 Kg), for what is weighed out loose
+     * or packed by the kilo. Only where the name says the same: a bag of 4
+     * packs of 10 kg is 40 kg to Tally, but 4 pieces to whoever counts it.
+     */
+    private function ofWeight(?Product $product): ?int
+    {
+        if ($product === null || ! $this->takesPieces($product->unit)) {
+            return null;
+        }
+
+        $kilos = $this->ofItem($product->tally_guid, 'kg');
+        $pieces = $this->suggested($product);
+
+        if ($kilos === null || $pieces !== null) {
+            return $kilos === $pieces ? $kilos : null;
+        }
+
+        $namesPieces = preg_match('/\d\s*(?:p|pc|pcs|ps|psc)\b/i', $product->name) === 1;
+        preg_match_all('/(\d+(?:\.\d+)?)\s*kgs?\b/i', $product->name, $weights);
+
+        return ! $namesPieces && in_array($kilos, array_map(intval(...), $weights[1]), true) ? $kilos : null;
     }
 
     /**
