@@ -11,25 +11,27 @@ use Spatie\Activitylog\Traits\LogsActivity;
 
 /**
  * What one counter found of one item in one round. Several entries of the
- * same item (from different places in the warehouse) add up.
+ * same item (from different places in the warehouse) add up. `qty` is full
+ * units and `pcs` the loose pieces found besides them.
  */
 class StockCountEntry extends Model
 {
     use LogsActivity;
 
-    protected $fillable = ['stock_count_id', 'round', 'stock_item', 'product_id', 'qty', 'unit', 'note', 'counted_by'];
+    protected $fillable = ['stock_count_id', 'round', 'stock_item', 'product_id', 'qty', 'pcs', 'unit', 'note', 'counted_by'];
 
     protected function casts(): array
     {
         return [
             'round' => 'integer',
             'qty' => 'float',
+            'pcs' => 'integer',
         ];
     }
 
     public function getActivitylogOptions(): LogOptions
     {
-        return LogOptions::defaults()->logOnly(['stock_item', 'qty', 'note', 'round'])->logOnlyDirty()->dontSubmitEmptyLogs();
+        return LogOptions::defaults()->logOnly(['stock_item', 'qty', 'pcs', 'note', 'round'])->logOnlyDirty()->dontSubmitEmptyLogs();
     }
 
     /**

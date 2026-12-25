@@ -22,6 +22,7 @@ Route::middleware('org-auth')->group(function (): void {
         Route::post('resume', [StockCountController::class, 'resume']);
         Route::post('recount', [StockCountController::class, 'recount']);
         Route::post('close', [StockCountController::class, 'close']);
+        Route::put('pack-size', [StockCountController::class, 'packSize']);
         Route::post('cancel', [StockCountController::class, 'cancel']);
         Route::get('items', [StockCountController::class, 'items']);
         Route::get('entries', [StockCountController::class, 'entries']);

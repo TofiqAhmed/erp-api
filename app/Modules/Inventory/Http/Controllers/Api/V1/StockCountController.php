@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Modules\Inventory\Models\StockCount;
 use App\Modules\Inventory\Models\StockCountEntry;
+use App\Modules\Inventory\Services\PackSizeService;
 use App\Modules\Inventory\Services\StockCountService;
 use App\Modules\Notifications\Notifications\AppNotification;
 use App\Modules\Notifications\Services\Notifier;
@@ -24,10 +25,13 @@ use Illuminate\Support\Str;
  */
 class StockCountController extends Controller
 {
+    private const ENTRY_RELATIONS = ['counter:id,name', 'product:id,name,part_no,sku,unit,pcs_per_unit,tally_guid'];
+
     public function __construct(
         private readonly StockCountService $counts,
         private readonly TallyCompanyContext $context,
         private readonly Notifier $notifier,
+        private readonly PackSizeService $packs,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -127,6 +131,20 @@ class StockCountController extends Controller
         return $this->show($request, $stockCount);
     }
 
+    public function packSize(Request $request, StockCount $stockCount): JsonResponse
+    {
+        $this->authorizeManage($request->user(), $stockCount);
+
+        $data = $request->validate([
+            'stock_item' => ['required', 'string', 'max:255'],
+            'pcs_per_unit' => ['required', 'integer', 'min:'.PackSizeService::MIN, 'max:'.PackSizeService::MAX],
+        ]);
+
+        $this->counts->confirmPackSize($stockCount, $request->user(), $data['stock_item'], (int) $data['pcs_per_unit']);
+
+        return $this->show($request, $stockCount);
+    }
+
     public function close(Request $request, StockCount $stockCount): JsonResponse
     {
         $this->authorizeManage($request->user(), $stockCount);
@@ -168,7 +186,7 @@ class StockCountController extends Controller
 
         $search = Str::lower(trim((string) $request->query('search', '')));
         $mine = $stockCount->entries()->where('round', $stockCount->round)->where('counted_by', $user->id)
-            ->groupBy('stock_item')->toBase()->selectRaw('stock_item, sum(qty) as qty')->pluck('qty', 'stock_item');
+            ->groupBy('stock_item')->toBase()->selectRaw('stock_item, sum(qty) as qty, sum(pcs) as pcs')->get()->keyBy('stock_item');
 
         $items = $this->counts->countable($stockCount)
             ->filter(fn (Product $product, string $item): bool => $search === ''
@@ -179,7 +197,10 @@ class StockCountController extends Controller
                 'stock_item' => $item,
                 'product' => $product->only(['id', 'sku', 'part_no', 'name']),
                 'unit' => $product->unit,
-                'my_qty' => isset($mine[$item]) ? (float) $mine[$item] : null,
+                'my_qty' => isset($mine[$item]) ? (float) $mine[$item]->qty : null,
+                'my_pcs' => isset($mine[$item]) ? (int) $mine[$item]->pcs : 0,
+                'takes_pieces' => $this->packs->takesPieces($product->unit),
+                'pcs_per_unit' => $this->packs->confirmed($product),
             ])
             ->values();
 
@@ -198,7 +219,7 @@ class StockCountController extends Controller
         $all = $this->canSeeResults($user) && ! $request->boolean('mine');
 
         $entries = $stockCount->entries()
-            ->with(['counter:id,name', 'product:id,name,part_no,sku'])
+            ->with(self::ENTRY_RELATIONS)
             ->when(! $all, fn ($query) => $query->where('counted_by', $user->id)->where('round', $stockCount->round))
             ->when($request->query('stock_item'), fn ($query, string $item) => $query->where('stock_item', $item))
             ->latest('id')
@@ -213,15 +234,15 @@ class StockCountController extends Controller
         $user = $request->user();
         $this->authorizeCounting($user, $stockCount);
 
-        $data = $request->validate([
-            'stock_item' => ['required', 'string', 'max:255'],
-            'qty' => ['required', 'numeric', 'min:0', 'max:999999999'],
-            'note' => ['nullable', 'string', 'max:255'],
-        ]);
+        $data = $request->validate(['stock_item' => ['required', 'string', 'max:255'], ...$this->entryRules()]);
 
-        $entry = $this->counts->addEntry($stockCount, $user, $data['stock_item'], (float) $data['qty'], $data['note'] ?? null);
+        $entry = $this->counts->addEntry(
+            $stockCount, $user, $data['stock_item'], (float) $data['qty'],
+            isset($data['pcs']) ? (int) $data['pcs'] : null,
+            $data['note'] ?? null,
+        );
 
-        return response()->json(['data' => $this->entry($entry->load(['counter:id,name', 'product:id,name,part_no,sku']), $user)], 201);
+        return response()->json(['data' => $this->entry($entry->load(self::ENTRY_RELATIONS), $user)], 201);
     }
 
     public function updateEntry(Request $request, StockCountEntry $entry): JsonResponse
@@ -230,14 +251,29 @@ class StockCountController extends Controller
         $this->authorizeCounting($user, $entry->stockCount);
         abort_unless($this->counts->canChange($entry, $user), 403, 'Only your own entries of the round being counted can be changed.');
 
-        $data = $request->validate([
-            'qty' => ['required', 'numeric', 'min:0', 'max:999999999'],
-            'note' => ['nullable', 'string', 'max:255'],
+        $data = $request->validate($this->entryRules());
+
+        $entry->update([
+            ...$this->counts->found(
+                $entry->product, (float) $data['qty'],
+                isset($data['pcs']) ? (int) $data['pcs'] : null,
+            ),
+            'note' => $data['note'] ?? null,
         ]);
 
-        $entry->update(['qty' => $data['qty'], 'note' => $data['note'] ?? null]);
+        return response()->json(['data' => $this->entry($entry->load(self::ENTRY_RELATIONS), $user)]);
+    }
 
-        return response()->json(['data' => $this->entry($entry->load(['counter:id,name', 'product:id,name,part_no,sku']), $user)]);
+    /**
+     * @return array<string, list<string>>
+     */
+    private function entryRules(): array
+    {
+        return [
+            'qty' => ['required', 'numeric', 'min:0', 'max:999999999'],
+            'pcs' => ['nullable', 'integer', 'min:0', 'max:9999999'],
+            'note' => ['nullable', 'string', 'max:255'],
+        ];
     }
 
     public function destroyEntry(Request $request, StockCountEntry $entry): JsonResponse
@@ -288,6 +324,10 @@ class StockCountController extends Controller
             'stock_item' => $entry->stock_item,
             'product' => $entry->product?->only(['id', 'sku', 'part_no', 'name']),
             'qty' => $entry->qty,
+            'pcs' => $entry->pcs,
+            'takes_pieces' => $this->packs->takesPieces($entry->unit),
+            'pcs_per_unit' => $this->packs->confirmed($entry->product),
+
             'unit' => $entry->unit,
             'note' => $entry->note,
             'counted_by' => $entry->counter?->only(['id', 'name']),

@@ -13,7 +13,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class StockCountItem extends Model
 {
     protected $fillable = [
-        'stock_count_id', 'stock_item', 'product_id', 'recount_round', 'system_qty', 'counted_qty', 'difference', 'unit_cost', 'unit',
+        'stock_count_id', 'stock_item', 'product_id', 'recount_round', 'system_qty', 'counted_qty', 'difference', 'unit_cost', 'unit', 'pcs_per_unit',
     ];
 
     protected function casts(): array
@@ -24,6 +24,7 @@ class StockCountItem extends Model
             'counted_qty' => 'float',
             'difference' => 'float',
             'unit_cost' => 'float',
+            'pcs_per_unit' => 'integer',
         ];
     }
 

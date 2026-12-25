@@ -24,6 +24,8 @@ class ProductResource extends JsonResource
             'description' => $this->description,
             'unit' => $this->unit,
             'per_unit' => $this->per_unit,
+            'pcs_per_unit' => $this->resource->tallyPcsPerUnit ?? $this->pcs_per_unit,
+            'pcs_per_unit_from_tally' => $this->resource->tallyPcsPerUnit !== null,
             'shelf_life_days' => $this->shelf_life_days,
             'is_active' => $this->is_active,
             'weight' => $this->weight,

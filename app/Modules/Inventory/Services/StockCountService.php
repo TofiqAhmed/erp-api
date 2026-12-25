@@ -19,6 +19,8 @@ use Illuminate\Validation\ValidationException;
  *
  * What an item counts at is the total of its entries in the last round it was
  * counted in, so a recount replaces the first count instead of adding to it.
+ * Loose pieces count as their part of a full unit, by the pieces Tally says
+ * a full one holds or, where it does not say, a manager confirmed.
  */
 class StockCountService
 {
@@ -35,6 +37,7 @@ class StockCountService
     public function __construct(
         private readonly TallyStockBalanceService $balances,
         private readonly TallyProductLookup $products,
+        private readonly PackSizeService $packs,
     ) {}
 
     /**
@@ -122,11 +125,15 @@ class StockCountService
             $recountRound = $recounts[$item] ?? null;
             $lastRound = $entries->max('round');
             $awaitingRecount = $recountRound !== null && $recountRound > ($lastRound ?? 0);
-            $counted = $lastRound === null ? null : (float) $entries->where('round', $lastRound)->sum('qty');
-            $firstCount = $entries->where('round', 1)->isEmpty() ? null : (float) $entries->where('round', 1)->sum('qty');
+            $pack = $this->packs->confirmed($product);
+            $counted = $this->total($entries->where('round', $lastRound), $pack);
 
             return $this->row($item, $product, $balances[$item]['unit'] ?? $product->unit, $system, $counted, $costs[$item] ?? null, [
-                'first_count' => $firstCount,
+                ...$this->pieces($entries->where('round', $lastRound), $pack),
+                'takes_pieces' => $this->packs->takesPieces($product->unit),
+                'pack_fixed' => $this->packs->fixed($product) !== null,
+                'suggested_pcs_per_unit' => $pack === null ? $this->packs->suggested($product) : null,
+                'first_count' => $this->total($entries->where('round', 1), $pack),
                 'counted_in_round' => $lastRound,
                 'recount_round' => $recountRound,
                 'awaiting_recount' => $awaitingRecount && $count->isCounting(),
@@ -145,13 +152,61 @@ class StockCountService
 
         return $count->items()->whereNotNull('system_qty')->with('product')->orderBy('stock_item')->get()
             ->map(fn (StockCountItem $item): array => $this->row($item->stock_item, $item->product, $item->unit, (float) $item->system_qty, $item->counted_qty, $item->unit_cost, [
-                'first_count' => ($first = $entries->get($item->stock_item, collect())->where('round', 1))->isEmpty() ? null : (float) $first->sum('qty'),
+                ...$this->pieces(($all = $entries->get($item->stock_item, collect()))->where('round', $all->max('round')), $item->pcs_per_unit),
+                'takes_pieces' => $this->packs->takesPieces($item->unit),
+                'pack_fixed' => true,
+                'suggested_pcs_per_unit' => null,
+                'first_count' => $this->total($all->where('round', 1), $item->pcs_per_unit),
                 'counted_in_round' => $entries->get($item->stock_item, collect())->max('round'),
                 'recount_round' => $item->recount_round,
                 'awaiting_recount' => false,
                 'entries' => $entries->get($item->stock_item, collect())->count(),
                 'counters' => $entries->get($item->stock_item, collect())->pluck('counter.name')->filter()->unique()->values()->all(),
             ]));
+    }
+
+    /**
+     * What the entries come to in full units, or null when there are none or
+     * they hold loose pieces of a pack whose size is not confirmed.
+     *
+     * @param  Collection<int, StockCountEntry>  $entries
+     */
+    private function total(Collection $entries, ?int $pack): ?float
+    {
+        $pcs = (int) $entries->sum('pcs');
+
+        if ($entries->isEmpty() || ($pcs > 0 && $pack === null)) {
+            return null;
+        }
+
+        $full = (float) $entries->sum('qty');
+
+        // All of it in pieces, then back in full units to set against Tally.
+        return $pcs > 0 ? ($full * $pack + $pcs) / $pack : $full;
+    }
+
+    /**
+     * @param  Collection<int, StockCountEntry>  $entries
+     * @return array{counted_full: float|null, counted_pcs: int, pcs_per_unit: int|null, places: list<string>, entries_without_place: int}
+     */
+    private function pieces(Collection $entries, ?int $pack): array
+    {
+        return [
+            'counted_full' => $entries->isEmpty() ? null : round((float) $entries->sum('qty'), 4),
+            'counted_pcs' => (int) $entries->sum('pcs'),
+            'pcs_per_unit' => $pack,
+            'places' => $entries->pluck('note')->filter()->unique()->sort()->values()->all(),
+            'entries_without_place' => $entries->filter(fn (StockCountEntry $entry): bool => blank($entry->note))->count(),
+        ];
+    }
+
+    /**
+     * Tally keeps a part of a carton to two decimals (0.08 for 1 of 12), so
+     * where loose pieces were counted, less than half a piece is rounding.
+     */
+    private function isRounding(float $difference, int $pcs, ?int $pack): bool
+    {
+        return abs($difference) < self::TOLERANCE || ($pcs > 0 && $pack !== null && abs($difference) * $pack < 0.5);
     }
 
     /**
@@ -174,8 +229,8 @@ class StockCountService
             'difference_value' => $difference === null || $unitCost === null ? null : round($difference * $unitCost, 2),
             'status' => match (true) {
                 $extra['awaiting_recount'] => 'recount',
-                $counted === null => 'not_counted',
-                abs($difference) < self::TOLERANCE => 'matched',
+                $counted === null => $extra['counted_pcs'] > 0 ? 'pack_size' : 'not_counted',
+                $this->isRounding($difference, $extra['counted_pcs'], $extra['pcs_per_unit']) => 'matched',
                 $difference < 0 => 'short',
                 default => 'excess',
             },
@@ -191,12 +246,13 @@ class StockCountService
     {
         return [
             'items' => $rows->count(),
-            'counted' => $rows->whereNotNull('counted_qty')->count(),
+            'counted' => $rows->where('entries', '>', 0)->count(),
             'matched' => $rows->where('status', 'matched')->count(),
             'short' => $rows->where('status', 'short')->count(),
             'excess' => $rows->where('status', 'excess')->count(),
             'not_counted' => $rows->where('status', 'not_counted')->count(),
             'recount' => $rows->where('status', 'recount')->count(),
+            'pack_size' => $rows->where('status', 'pack_size')->count(),
             'short_value' => round((float) $rows->where('status', 'short')->sum('difference_value'), 2),
             'excess_value' => round((float) $rows->where('status', 'excess')->sum('difference_value'), 2),
         ];
@@ -259,6 +315,11 @@ class StockCountService
     {
         $this->expect($count, StockCount::REVIEW);
         $rows = $this->liveRows($count);
+        $unsized = $rows->where('status', 'pack_size')->count();
+
+        if ($unsized > 0) {
+            throw ValidationException::withMessages(['status' => "Confirm the pack size of {$unsized} item".($unsized === 1 ? '' : 's').' with loose pieces first.']);
+        }
 
         DB::transaction(function () use ($count, $rows, $user): void {
             foreach ($rows as $row) {
@@ -271,6 +332,7 @@ class StockCountService
                         'difference' => $row['difference'],
                         'unit_cost' => $row['unit_cost'],
                         'unit' => $row['unit'],
+                        'pcs_per_unit' => $row['pcs_per_unit'],
                     ],
                 );
             }
@@ -291,7 +353,7 @@ class StockCountService
     /**
      * Adds what a counter found. The item must be open for counting in this round.
      */
-    public function addEntry(StockCount $count, User $user, string $item, float $qty, ?string $note): StockCountEntry
+    public function addEntry(StockCount $count, User $user, string $item, float $qty, ?int $pcs, ?string $note): StockCountEntry
     {
         $this->expect($count, StockCount::COUNTING);
         $product = $this->countable($count)->get($item);
@@ -307,11 +369,54 @@ class StockCountService
             'round' => $count->round,
             'stock_item' => $item,
             'product_id' => $product->id,
-            'qty' => $qty,
+            ...$this->found($product, $qty, $pcs),
             'unit' => $product->unit,
             'note' => $note,
             'counted_by' => $user->id,
         ]);
+    }
+
+    /**
+     * Full units and loose pieces as an entry keeps them.
+     *
+     * @return array{qty: float, pcs: int|null}
+     */
+    public function found(?Product $product, float $qty, ?int $pcs): array
+    {
+        if ($pcs !== null && $pcs > 0) {
+            if (! $this->packs->takesPieces($product?->unit)) {
+                throw ValidationException::withMessages(['pcs' => 'This item is not counted in loose pieces.']);
+            }
+
+            if (floor($qty) !== $qty) {
+                throw ValidationException::withMessages(['qty' => 'With loose pieces, enter only full ones here, without a decimal.']);
+            }
+        }
+
+        return ['qty' => $qty, 'pcs' => $pcs ?: null];
+    }
+
+    /**
+     * Confirms how many pieces a full unit of the item holds, on the product,
+     * so it holds for every count still open and those to come.
+     */
+    public function confirmPackSize(StockCount $count, User $user, string $item, int $pieces): void
+    {
+        if ($count->isFinished()) {
+            throw ValidationException::withMessages(['status' => 'This count is already '.$count->status.'.']);
+        }
+
+        $product = $this->products($count)->get($item);
+
+        if ($product === null || ! $this->packs->takesPieces($product->unit)) {
+            throw ValidationException::withMessages(['stock_item' => 'This item has no pack size to confirm.']);
+        }
+
+        if ($this->packs->fixed($product) !== null) {
+            throw ValidationException::withMessages(['stock_item' => 'The pack size of this item comes from Tally.']);
+        }
+
+        $product->confirmPcsPerUnit($pieces, $user->id);
     }
 
     /**

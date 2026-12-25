@@ -9,6 +9,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Product extends Model
 {
+    /** The pieces in one full unit as Tally states them, filled in for a response. */
+    public ?int $tallyPcsPerUnit = null;
+
     public const ORIGIN_IMPORT = 'IMPORT';
 
     public const ORIGIN_LOCAL = 'LOCAL';
@@ -39,6 +42,7 @@ class Product extends Model
 
     protected $fillable = [
         'tally_guid', 'category_id', 'sku', 'part_no', 'name', 'description', 'unit', 'per_unit', 'default_uom_id', 'weight', 'weight_uom_id', 'shelf_life_days', 'is_active',
+        'pcs_per_unit', 'pcs_per_unit_confirmed_by', 'pcs_per_unit_confirmed_at',
     ];
 
     protected function casts(): array
@@ -46,7 +50,25 @@ class Product extends Model
         return [
             'is_active' => 'boolean',
             'weight' => 'decimal:3',
+            'pcs_per_unit' => 'integer',
+            'pcs_per_unit_confirmed_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Keeps the pieces in one full unit, and who vouched for it.
+     */
+    public function confirmPcsPerUnit(?int $pieces, int $userId): void
+    {
+        if ($pieces === $this->pcs_per_unit) {
+            return;
+        }
+
+        $this->update([
+            'pcs_per_unit' => $pieces,
+            'pcs_per_unit_confirmed_by' => $pieces === null ? null : $userId,
+            'pcs_per_unit_confirmed_at' => $pieces === null ? null : now(),
+        ]);
     }
 
     /**

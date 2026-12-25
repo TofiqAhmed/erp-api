@@ -3,12 +3,14 @@
 namespace App\Modules\Procurement\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Inventory\Services\PackSizeService;
 use App\Modules\Procurement\Http\Requests\UpdateProductRequest;
 use App\Modules\Procurement\Http\Resources\ProductResource;
 use App\Modules\Procurement\Models\Product;
 use App\Modules\Procurement\Models\ProductCategory;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Spatie\QueryBuilder\AllowedFilter;
 use Spatie\QueryBuilder\QueryBuilder;
 
@@ -19,6 +21,8 @@ use Spatie\QueryBuilder\QueryBuilder;
  */
 class ProductController extends Controller
 {
+    public function __construct(private readonly PackSizeService $packs) {}
+
     public function index(Request $request): JsonResponse
     {
         abort_unless($request->user()->can('products.view'), 403);
@@ -28,6 +32,10 @@ class ProductController extends Controller
             ->allowedSorts('name', 'sku', 'created_at')
             ->defaultSort('name')
             ->paginate($request->integer('per_page', 50));
+
+        foreach ($products as $product) {
+            $product->tallyPcsPerUnit = $this->packs->fixed($product);
+        }
 
         return ProductResource::collection($products)->response();
     }
@@ -68,13 +76,21 @@ class ProductController extends Controller
     public function show(Product $product): JsonResponse
     {
         abort_unless(request()->user()->can('products.view'), 403);
+        $product->tallyPcsPerUnit = $this->packs->fixed($product);
 
         return (new ProductResource($product->load(['category', 'defaultUom', 'weightUom'])))->response();
     }
 
     public function update(UpdateProductRequest $request, Product $product): JsonResponse
     {
-        $product->update($request->validated());
+        $data = $request->validated();
+        $product->tallyPcsPerUnit = $this->packs->fixed($product);
+        abort_if(isset($data['pcs_per_unit']) && $product->tallyPcsPerUnit !== null, 422, 'The pack size of this product comes from Tally.');
+        $product->update(Arr::except($data, 'pcs_per_unit'));
+
+        if (array_key_exists('pcs_per_unit', $data)) {
+            $product->confirmPcsPerUnit($data['pcs_per_unit'] === null ? null : (int) $data['pcs_per_unit'], $request->user()->id);
+        }
 
         return (new ProductResource($product->load(['category', 'defaultUom', 'weightUom'])))->response();
     }

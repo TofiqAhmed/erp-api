@@ -5,7 +5,10 @@ namespace Tests\Feature\Inventory;
 use App\Models\User;
 use App\Modules\Access\Models\OrgScopeAssignment;
 use App\Modules\Inventory\Models\StockCount;
+use App\Modules\Inventory\Services\PackSizeService;
 use App\Modules\Organization\Models\Company;
+use App\Modules\Procurement\Models\Product;
+use App\Modules\TallySync\Services\TallyCatalogSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 use Spatie\Permission\Models\Permission;
@@ -169,6 +172,153 @@ class StockCountTest extends TestCase
         Sanctum::actingAs($this->manager);
         $this->assertEquals(-2, $this->rows($id)[self::RICE]['difference']);
         $this->postJson("/api/v1/stock-counts/{$id}/cancel")->assertUnprocessable();
+    }
+
+    private const PASTE = 'LUNA TOMATO PASTE 24X400GM';
+
+    private const SAUCE = 'SOY SAUCE MARKAPINA';
+
+    /** Paste by the plain carton, 10.08 in hand; sauce by the "Bag of 12 Pcs", 5 in hand. */
+    private function addPackedItems(): void
+    {
+        $this->master('unit', 'Pcs', null, ['issimpleunit' => 'Yes']);
+        $this->master('unit', 'Ctn', null, ['issimpleunit' => 'Yes']);
+        $this->master('unit', 'Bag of 12 Pcs', null, ['issimpleunit' => 'No', 'baseunits' => 'Bag', 'additionalunits' => 'Pcs', 'conversion' => '12']);
+        $this->master('stock_item', self::PASTE, 'Rice', ['baseunits' => 'Ctn', 'mailingname' => ['101005'], 'openingbalance' => '10.08 Ctn']);
+        $this->master('stock_item', self::SAUCE, 'Rice', ['baseunits' => 'Bag of 12 Pcs', 'mailingname' => ['101006'], 'openingbalance' => '5.00 Bag of 12 Pcs']);
+        app(TallyCatalogSyncService::class)->sync(self::COMPANY, true);
+    }
+
+    public function test_loose_pieces_wait_for_the_manager_to_confirm_the_pack_size(): void
+    {
+        $this->addPackedItems();
+        $id = $this->openCount();
+
+        Sanctum::actingAs($this->ali);
+        $this->getJson("/api/v1/stock-counts/{$id}/items?search=luna")->assertOk()
+            ->assertJsonPath('data.0.takes_pieces', true)
+            ->assertJsonPath('data.0.pcs_per_unit', null);
+        $this->postJson("/api/v1/stock-counts/{$id}/entries", ['stock_item' => self::PASTE, 'qty' => 9, 'pcs' => 6])
+            ->assertCreated()->assertJsonPath('data.pcs', 6);
+        $this->postJson("/api/v1/stock-counts/{$id}/entries", ['stock_item' => self::PASTE, 'qty' => 0, 'pcs' => 7])->assertCreated();
+        // The pack size is not for a counter to set.
+        $this->putJson("/api/v1/stock-counts/{$id}/pack-size", ['stock_item' => self::PASTE, 'pcs_per_unit' => 12])->assertForbidden();
+
+        $row = $this->rows($id)[self::PASTE];
+        $this->assertSame('pack_size', $row['status']);
+        $this->assertNull($row['difference']);
+        $this->assertEquals([9, 13, 24], [$row['counted_full'], $row['counted_pcs'], $row['suggested_pcs_per_unit']]);
+
+        $this->postJson("/api/v1/stock-counts/{$id}/stop")->assertOk();
+        $this->postJson("/api/v1/stock-counts/{$id}/close")->assertUnprocessable();
+        $this->putJson("/api/v1/stock-counts/{$id}/pack-size", ['stock_item' => self::PASTE, 'pcs_per_unit' => 1])->assertUnprocessable();
+        $this->putJson("/api/v1/stock-counts/{$id}/pack-size", ['stock_item' => self::PASTE, 'pcs_per_unit' => 12])->assertOk();
+        $this->assertDatabaseHas('products', ['name' => self::PASTE, 'pcs_per_unit' => 12, 'pcs_per_unit_confirmed_by' => $this->manager->id]);
+
+        // 9 and 13 of 12 is 10.0833; Tally's 10.08 is the same carton and piece.
+        $row = $this->rows($id)[self::PASTE];
+        $this->assertEquals(10.0833, $row['counted_qty']);
+        $this->assertSame('matched', $row['status']);
+
+        // The closed result keeps the size it was worked out with.
+        $this->postJson("/api/v1/stock-counts/{$id}/close")->assertOk();
+        Product::query()->where('name', self::PASTE)->update(['pcs_per_unit' => 24]);
+        $row = $this->rows($id)[self::PASTE];
+        $this->assertEquals([10.0833, 12, 'matched'], [$row['counted_qty'], $row['pcs_per_unit'], $row['status']]);
+    }
+
+    public function test_the_pieces_in_a_carton_come_from_the_tally_item(): void
+    {
+        $this->addPackedItems();
+        $biryani = 'BIG MEH BOMBAY BIRYANI 48x120gm';
+        $noodles = 'NOODLES';
+        $this->master('stock_item', $biryani, 'Rice', ['baseunits' => 'Ctn', 'additionalunits' => 'Pcs', 'denominator' => '1', 'conversion' => '48', 'openingbalance' => '4.11 Ctn = 197.00 Pcs']);
+        $this->master('stock_item', $noodles, 'Rice', ['baseunits' => 'Ctn', 'additionalunits' => 'Pcs', 'denominator' => '1', 'conversion' => '40', 'openingbalance' => '2.01 Ctn']);
+        app(TallyCatalogSyncService::class)->sync(self::COMPANY, true);
+        $id = $this->openCount();
+        $this->enter($this->ali, $id, $noodles, 2);
+        $this->postJson("/api/v1/stock-counts/{$id}/entries", ['stock_item' => $biryani, 'qty' => 3, 'pcs' => 36])
+            ->assertCreated()->assertJsonPath('data.pcs_per_unit', 48);
+
+        // (3 x 48 + 36) / 48 = 3.75, with nothing for a manager to confirm.
+        $rows = $this->rows($id);
+        $this->assertEquals([3.75, -0.36, 'short', true], [$rows[$biryani]['counted_qty'], $rows[$biryani]['difference'], $rows[$biryani]['status'], $rows[$biryani]['pack_fixed']]);
+        $this->putJson("/api/v1/stock-counts/{$id}/pack-size", ['stock_item' => $biryani, 'pcs_per_unit' => 40])->assertUnprocessable();
+        // Counted by the quantity alone, an item is compared as it always was.
+        $this->assertEquals([2, -0.01, 'short'], [$rows[$noodles]['counted_qty'], $rows[$noodles]['difference'], $rows[$noodles]['status']]);
+
+        $product = Product::query()->where('name', $biryani)->firstOrFail();
+        Sanctum::actingAs($this->user($this->ksa, 'products.manage', 'products.view'));
+        $this->getJson("/api/v1/products/{$product->id}")->assertJsonPath('data.pcs_per_unit', 48)->assertJsonPath('data.pcs_per_unit_from_tally', true);
+        $this->putJson("/api/v1/products/{$product->id}", ['pcs_per_unit' => 40])->assertUnprocessable();
+    }
+
+    public function test_the_results_tell_where_items_were_counted_and_which_entries_lack_a_place(): void
+    {
+        $id = $this->openCount();
+        $this->enter($this->ali, $id, self::RICE, 60, 'W/7-A');
+        $this->enter($this->omar, $id, self::RICE, 20);
+        $this->enter($this->omar, $id, self::RICE, 10, 'Office');
+
+        $rows = $this->rows($id);
+        $this->assertSame([['Office', 'W/7-A'], 1], [$rows[self::RICE]['places'], $rows[self::RICE]['entries_without_place']]);
+        $this->assertSame([[], 0], [$rows[self::SAGO]['places'], $rows[self::SAGO]['entries_without_place']]);
+    }
+
+    public function test_one_missing_piece_is_short_and_a_unit_that_states_its_size_needs_no_confirming(): void
+    {
+        $this->addPackedItems();
+        Product::query()->where('name', self::PASTE)->update(['pcs_per_unit' => 12]);
+        $id = $this->openCount();
+        $this->enter($this->ali, $id, self::PASTE, 10);
+        $this->postJson("/api/v1/stock-counts/{$id}/entries", ['stock_item' => self::SAUCE, 'qty' => 4, 'pcs' => 6])
+            ->assertCreated()->assertJsonPath('data.pcs_per_unit', 12);
+
+        $rows = $this->rows($id);
+        $this->assertSame('short', $rows[self::PASTE]['status']);
+        $this->assertEquals(4.5, $rows[self::SAUCE]['counted_qty']);
+        $this->assertEquals(-0.5, $rows[self::SAUCE]['difference']);
+        $this->putJson("/api/v1/stock-counts/{$id}/pack-size", ['stock_item' => self::SAUCE, 'pcs_per_unit' => 6])->assertUnprocessable();
+    }
+
+    public function test_pieces_go_with_full_units_only_and_can_be_changed(): void
+    {
+        $this->addPackedItems();
+        $id = $this->openCount();
+        Sanctum::actingAs($this->ali);
+        $this->postJson("/api/v1/stock-counts/{$id}/entries", ['stock_item' => self::PASTE, 'qty' => 1.5, 'pcs' => 3])->assertUnprocessable();
+        $this->postJson("/api/v1/stock-counts/{$id}/entries", ['stock_item' => self::PASTE, 'qty' => 1, 'pcs' => -3])->assertUnprocessable();
+
+        $entry = $this->postJson("/api/v1/stock-counts/{$id}/entries", ['stock_item' => self::PASTE, 'qty' => 1, 'pcs' => 3])->json('data.id');
+        $this->patchJson("/api/v1/stock-count-entries/{$entry}", ['qty' => 2, 'pcs' => 5])->assertOk()->assertJsonPath('data.pcs', 5);
+        $this->getJson("/api/v1/stock-counts/{$id}/items?search=luna")
+            ->assertJsonPath('data.0.my_qty', 2)->assertJsonPath('data.0.my_pcs', 5);
+    }
+
+    public function test_the_pack_size_is_guessed_from_the_name_only_when_it_is_clear(): void
+    {
+        $guess = fn (string $name, string $unit = 'Ctn'): ?int => app(PackSizeService::class)->suggested(new Product(['name' => $name, 'unit' => $unit]));
+
+        $this->assertSame(24, $guess('Luna Tomato Paste 24X400Gm'));
+        $this->assertSame(12, $guess('PINK SALT 1 KG X 12 PCS'));
+        $this->assertSame(48, $guess('Suduri Syrup 1X48X120Ml'));
+        $this->assertSame(4, $guess('RINO MILK ( 2.5 KILO x 4 Pc )'));
+        $this->assertSame(48, $guess('MEH PAYA 48 P X 100 GM'));
+        $this->assertNull($guess('LOTUS MONOSODIUM 454*20'));
+        $this->assertNull($guess('SALT ROSTIN 50 KG'));
+        $this->assertNull($guess('Luna Tomato Paste 24X400Gm', 'Pcs'));
+        $this->assertSame(12, $guess('SPOONS', 'DZN'));
+    }
+
+    public function test_the_pack_size_can_be_set_on_the_product(): void
+    {
+        $product = Product::query()->where('name', self::RICE)->firstOrFail();
+        Sanctum::actingAs($user = $this->user($this->ksa, 'products.manage', 'products.view'));
+        $this->putJson("/api/v1/products/{$product->id}", ['pcs_per_unit' => 8])->assertOk()->assertJsonPath('data.pcs_per_unit', 8);
+        $this->assertSame($user->id, $product->fresh()->pcs_per_unit_confirmed_by);
+        // Saving something else leaves it alone.
+        $this->putJson("/api/v1/products/{$product->id}", ['shelf_life_days' => 90])->assertOk()->assertJsonPath('data.pcs_per_unit', 8);
+        $this->putJson("/api/v1/products/{$product->id}", ['pcs_per_unit' => null])->assertOk()->assertJsonPath('data.pcs_per_unit', null);
     }
 
     public function test_counters_change_only_their_own_entries_of_the_open_round(): void
