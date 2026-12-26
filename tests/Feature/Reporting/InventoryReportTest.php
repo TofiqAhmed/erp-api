@@ -41,8 +41,8 @@ class InventoryReportTest extends TestCase
             ->assertJsonPath('summary.products.ok', 1)
             ->assertJsonPath('summary.products.negative', 1)
             ->assertJsonPath('summary.stock_value_sar', 1000)
-            ->assertJsonPath('summary.purchases_last_30_days', 1)
-            ->assertJsonPath('summary.sales_last_30_days.value', 200)
+            ->assertJsonPath('summary.purchases', ['vouchers' => 1, 'previous' => 0])
+            ->assertJsonPath('summary.sales', ['value' => 200, 'previous' => 100, 'change_pct' => 100])
             // Worst first: the oversold item leads.
             ->assertJsonPath('products.0.product.part_no', '101004')
             ->assertJsonPath('products.0.status', 'NEGATIVE')
@@ -69,6 +69,26 @@ class InventoryReportTest extends TestCase
 
         // 120 left: the last 20 at 360, 40 at 500, and 60 of the opening 100 at 9 each.
         $this->assertEquals([120, 1400, 11.6667], [$row['on_hand'], $row['stock_value_sar'], $row['unit_cost_sar']]);
+    }
+
+    public function test_a_period_moves_the_sales_and_shows_the_stock_as_it_stood_at_its_end(): void
+    {
+        $this->actingAsUserOf($this->ksa, 'reports.inventory');
+        $day = fn (int $daysAgo): string => today()->subDays($daysAgo)->toDateString();
+        $rice = fn (string $query): array => collect($this->getJson(self::URL.$query)->assertOk()->json('products'))->firstWhere('product.part_no', '101003');
+
+        // Up to four days ago: 40 of the 100 sold, the purchase not in yet.
+        $this->getJson(self::URL."?from={$day(41)}&to={$day(4)}")->assertOk()
+            ->assertJsonPath('period', ['from' => $day(41), 'to' => $day(4), 'days' => 38, 'previous_from' => $day(79), 'previous_to' => $day(42)])
+            ->assertJsonPath('summary.purchases.vouchers', 0);
+        $row = $rice("?from={$day(41)}&to={$day(4)}");
+        $this->assertEquals([60, 40, 540], [$row['on_hand'], $row['sold_recently'], $row['stock_value_sar']]);
+
+        // A day without sales still knows the speed of the last 30 days.
+        $row = $rice('?days=1');
+        $this->assertEquals([100, 0, 100], [$row['on_hand'], $row['sold_recently'], $row['days_left']]);
+
+        $this->getJson(self::URL."?from={$day(1)}&to={$day(4)}")->assertUnprocessable();
     }
 
     public function test_filters_and_the_low_stock_level(): void

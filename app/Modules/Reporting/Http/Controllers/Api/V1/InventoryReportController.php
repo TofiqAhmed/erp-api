@@ -10,6 +10,7 @@ use App\Modules\Procurement\Models\ProductCategory;
 use App\Modules\TallySync\Models\TallySale;
 use App\Modules\TallySync\Models\TallyStockLine;
 use App\Modules\TallySync\Services\TallyCompanyContext;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -23,10 +24,16 @@ use Illuminate\Support\Collection;
  * costing method in Tally, with customs and freight in the cost (see
  * TallyStockBalanceService::stockValues). It comes close to Tally's Stock
  * Summary but is not read from it.
+ *
+ * The period chosen is for what was sold and bought; the stock and its value
+ * are as they stood at the end of its last day.
  */
 class InventoryReportController extends Controller
 {
-    private const SALES_WINDOW_DAYS = 30;
+    private const DEFAULT_DAYS = 30;
+
+    /** Fewer days than this say too little about how fast a product sells. */
+    private const MIN_SPEED_DAYS = 30;
 
     private const MAX_ROWS = 2000;
 
@@ -49,20 +56,28 @@ class InventoryReportController extends Controller
             'threshold' => ['nullable', 'numeric', 'min:0'],
             'summary_only' => ['nullable', 'boolean'],
             'no_cost' => ['nullable', 'boolean'],
+            'days' => ['nullable', 'integer', 'min:1', 'max:366'],
+            'from' => ['nullable', 'date'],
+            'to' => ['nullable', 'date', 'after_or_equal:from'],
         ]);
 
         $company = $this->context->tallyCompany();
 
         // Users of another company, and every user before Tally first reports, see nothing.
         if ($company === null || ! $this->context->canSee($request->user())) {
-            return response()->json(['summary' => $this->summary(collect(), 0.0, 0), 'products' => []]);
+            return response()->json(['summary' => $this->summary(collect(), 0.0, 0.0, 0, 0), 'products' => []]);
         }
 
-        $today = today()->toDateString();
-        $windowFrom = today()->subDays(self::SALES_WINDOW_DAYS - 1)->toDateString();
+        $to = isset($filters['to']) ? Carbon::parse($filters['to'])->startOfDay() : today();
+        $from = isset($filters['from'])
+            ? Carbon::parse($filters['from'])->startOfDay()
+            : $to->copy()->subDays(($filters['days'] ?? self::DEFAULT_DAYS) - 1);
+        $length = (int) $from->diffInDays($to) + 1;
+        $previousTo = $from->copy()->subDay();
+        $previousFrom = $previousTo->copy()->subDays($length - 1);
         $threshold = (float) ($filters['threshold'] ?? 10);
 
-        $rows = $this->productRows($company, $today, $windowFrom, $threshold)
+        $rows = $this->productRows($company, $from, $to, $threshold)
             ->when($filters['origin'] ?? null, fn (Collection $rows, string $origin) => $rows->filter(fn (array $row) => Product::originOf($row['product']['part_no']) === $origin))
             ->when($filters['category_id'] ?? null, function (Collection $rows, int $categoryId) {
                 $ids = array_flip(ProductCategory::subtreeIds([$categoryId]));
@@ -71,22 +86,13 @@ class InventoryReportController extends Controller
             })
             ->values();
 
-        $salesValue = (float) TallyStockLine::query()
-            ->where('company_name', $company)
-            ->whereIn('base_type', TallySale::BASE_TYPES)
-            ->whereBetween('voucher_date', [$windowFrom, $today])
-            ->toBase()
-            ->selectRaw("sum(case when base_type = 'Sales' then amount else -amount end) as net")
-            ->value('net');
-
-        $purchases = TallyStockLine::query()
-            ->where('company_name', $company)
-            ->where('base_type', 'Purchase')
-            ->whereBetween('voucher_date', [$windowFrom, $today])
-            ->distinct()
-            ->count('tally_voucher_id');
-
-        $summary = $this->summary($rows, $salesValue, $purchases);
+        $summary = $this->summary(
+            $rows,
+            $this->salesValue($company, $from, $to),
+            $this->salesValue($company, $previousFrom, $previousTo),
+            $this->purchases($company, $from, $to),
+            $this->purchases($company, $previousFrom, $previousTo),
+        );
 
         if ($filters['summary_only'] ?? false) {
             return response()->json(['summary' => $summary, 'products' => []]);
@@ -94,8 +100,14 @@ class InventoryReportController extends Controller
 
         return response()->json([
             'summary' => $summary,
-            // The days the 30-day figures cover, to open their details with.
-            'period' => ['from' => $windowFrom, 'to' => $today],
+            // The days the sales and purchases cover, to open their details with.
+            'period' => [
+                'from' => $from->toDateString(),
+                'to' => $to->toDateString(),
+                'days' => $length,
+                'previous_from' => $previousFrom->toDateString(),
+                'previous_to' => $previousTo->toDateString(),
+            ],
             'products' => $rows
                 ->when($filters['status'] ?? null, fn (Collection $rows, string $status) => $rows->where('status', $status))
                 ->when($filters['no_cost'] ?? false, fn (Collection $rows) => $rows->filter(fn (array $row) => $this->lacksCost($row)))
@@ -109,23 +121,20 @@ class InventoryReportController extends Controller
      *
      * @return Collection<int, array<string, mixed>>
      */
-    private function productRows(string $company, string $today, string $windowFrom, float $threshold): Collection
+    private function productRows(string $company, Carbon $from, Carbon $to, float $threshold): Collection
     {
-        $balances = $this->balances->balances($company, $today);
+        $asOf = $to->toDateString();
+        $balances = $this->balances->balances($company, $asOf);
         $products = $this->products->byItemName($company, null, ['category.parent']);
-        $values = $this->balances->stockValues($company, $today, $balances);
+        $values = $this->balances->stockValues($company, $asOf, $balances);
 
-        $sold = TallyStockLine::query()
-            ->where('company_name', $company)
-            ->whereIn('base_type', TallySale::BASE_TYPES)
-            ->whereBetween('voucher_date', [$windowFrom, $today])
-            ->groupBy('stock_item')
-            ->toBase()
-            ->selectRaw('stock_item, -sum(qty) as qty')
-            ->pluck('qty', 'stock_item');
+        $sold = $this->soldQuantities($company, $from, $to);
+        $speedDays = max((int) $from->diffInDays($to) + 1, self::MIN_SPEED_DAYS);
+        $speedFrom = $to->copy()->subDays($speedDays - 1);
+        $soldForSpeed = $speedFrom->equalTo($from) ? $sold : $this->soldQuantities($company, $speedFrom, $to);
 
         return $balances
-            ->map(function (array $balance, string $item) use ($products, $values, $sold, $threshold): ?array {
+            ->map(function (array $balance, string $item) use ($products, $values, $sold, $soldForSpeed, $speedDays, $threshold): ?array {
                 $product = $products->get($item);
                 $onHand = $balance['closing'];
 
@@ -134,7 +143,7 @@ class InventoryReportController extends Controller
                 }
 
                 $soldQty = max((float) ($sold[$item] ?? 0), 0.0);
-                $perDay = $soldQty / self::SALES_WINDOW_DAYS;
+                $perDay = max((float) ($soldForSpeed[$item] ?? 0), 0.0) / $speedDays;
                 $value = $values[$item] ?? null;
 
                 return [
@@ -162,10 +171,54 @@ class InventoryReportController extends Controller
     }
 
     /**
+     * Net quantity sold per stock item.
+     *
+     * @return Collection<string, mixed>
+     */
+    private function soldQuantities(string $company, Carbon $from, Carbon $to): Collection
+    {
+        return TallyStockLine::query()
+            ->where('company_name', $company)
+            ->whereIn('base_type', TallySale::BASE_TYPES)
+            ->whereBetween('voucher_date', [$from->toDateString(), $to->toDateString()])
+            ->groupBy('stock_item')
+            ->toBase()
+            ->selectRaw('stock_item, -sum(qty) as qty')
+            ->pluck('qty', 'stock_item');
+    }
+
+    /**
+     * Sales less returns, before VAT.
+     */
+    private function salesValue(string $company, Carbon $from, Carbon $to): float
+    {
+        return (float) TallyStockLine::query()
+            ->where('company_name', $company)
+            ->whereIn('base_type', TallySale::BASE_TYPES)
+            ->whereBetween('voucher_date', [$from->toDateString(), $to->toDateString()])
+            ->toBase()
+            ->selectRaw("sum(case when base_type = 'Sales' then amount else -amount end) as net")
+            ->value('net');
+    }
+
+    /**
+     * How many purchase vouchers brought stock in.
+     */
+    private function purchases(string $company, Carbon $from, Carbon $to): int
+    {
+        return TallyStockLine::query()
+            ->where('company_name', $company)
+            ->where('base_type', 'Purchase')
+            ->whereBetween('voucher_date', [$from->toDateString(), $to->toDateString()])
+            ->distinct()
+            ->count('tally_voucher_id');
+    }
+
+    /**
      * @param  Collection<int, array<string, mixed>>  $rows
      * @return array<string, mixed>
      */
-    private function summary(Collection $rows, float $salesValue, int $purchases): array
+    private function summary(Collection $rows, float $sales, float $previousSales, int $purchases, int $previousPurchases): array
     {
         return [
             'products' => [
@@ -178,8 +231,12 @@ class InventoryReportController extends Controller
             'stock_value_sar' => round((float) $rows->sum('stock_value_sar'), 2),
             // On-hand products no cost could be found for, so they add 0 to the value.
             'products_without_cost' => $rows->filter(fn (array $row) => $this->lacksCost($row))->count(),
-            'purchases_last_30_days' => $purchases,
-            'sales_last_30_days' => ['value' => round($salesValue, 2)],
+            'purchases' => ['vouchers' => $purchases, 'previous' => $previousPurchases],
+            'sales' => [
+                'value' => round($sales, 2),
+                'previous' => round($previousSales, 2),
+                'change_pct' => $previousSales > 0 ? round(($sales - $previousSales) / $previousSales * 100, 1) : null,
+            ],
         ];
     }
 

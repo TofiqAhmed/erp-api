@@ -13,6 +13,7 @@ use App\Modules\Reporting\Http\Controllers\Api\V1\RecoveryOutstandingController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\RecoveryReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\SalesReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\SalesReportDetailController;
+use App\Modules\Reporting\Http\Controllers\Api\V1\StockCountReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\SupplierReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\TallySyncReportController;
 use Illuminate\Support\Facades\Route;
@@ -33,5 +34,6 @@ Route::middleware('org-auth')->group(function (): void {
     Route::get('reports/recovery', RecoveryReportController::class);
     Route::get('reports/recovery/outstanding', RecoveryOutstandingController::class);
     Route::get('reports/employee-documents', EmployeeDocumentsReportController::class);
+    Route::get('reports/stock-count', StockCountReportController::class);
     Route::get('reports/tally-sync', TallySyncReportController::class);
 });

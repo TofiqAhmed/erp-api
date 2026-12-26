@@ -28,6 +28,7 @@ class ReportPermissionsTest extends TestCase
         'payments' => ['reports.payments', 'reports/payments'],
         'bills payable' => ['reports.bills-payable', 'reports/bills-payable'],
         'suppliers' => ['reports.suppliers', 'reports/suppliers'],
+        'stock count' => ['reports.stock-count', 'reports/stock-count'],
         'tally sync' => ['reports.tally-sync', 'reports/tally-sync'],
         'tally sync vouchers' => ['reports.tally-sync', 'tally-sync-admin/vouchers'],
         'tally sync masters' => ['reports.tally-sync', 'tally-sync-admin/masters?entity=ledger'],
