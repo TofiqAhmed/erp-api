@@ -43,7 +43,30 @@ class TallySupplierBills
             ->whereIn('guid', $guids->all())
             ->get(['guid', 'name', 'opening_balance', 'payload']))
             ->keyBy(fn (TallyMaster $ledger): string => $this->key($ledger->name));
+        $bills = $this->billsOf($company, $ledgers, $asOf);
 
+        return $ledgers->flatMap(fn (TallyMaster $ledger, string $key): array => array_map(
+            fn (array $bill): array => [
+                'supplier' => $ledger->name,
+                'group' => $suppliers[$ledger->guid],
+                ...$this->finish($bill, $this->creditPeriodOf($ledger), $asOf),
+            ],
+            $bills[$key],
+        ))
+            ->filter(fn (array $bill): bool => abs($bill['pending']) >= 0.01)
+            ->values();
+    }
+
+    /**
+     * Every bill of these ledgers up to a day with the lines on it, in Tally's
+     * sign. The last one of a ledger has no reference and holds what stands on
+     * the ledger without a bill.
+     *
+     * @param  Collection<string, TallyMaster>  $ledgers  By name in capitals
+     * @return array<string, list<array<string, mixed>>> by the same key
+     */
+    public function billsOf(string $company, Collection $ledgers, CarbonInterface $asOf): array
+    {
         /** @var array<string, array<string, array<string, mixed>>> $bills by ledger, then by reference */
         $bills = [];
 
@@ -65,16 +88,7 @@ class TallySupplierBills
             }
         }
 
-        return $ledgers->flatMap(fn (TallyMaster $ledger, string $key): array => array_map(
-            fn (array $bill): array => [
-                'supplier' => $ledger->name,
-                'group' => $suppliers[$ledger->guid],
-                ...$this->finish($bill, $this->creditPeriodOf($ledger), $asOf),
-            ],
-            $this->settleUnknown($bills[$key]),
-        ))
-            ->filter(fn (array $bill): bool => abs($bill['pending']) >= 0.01)
-            ->values();
+        return array_map($this->settleUnknown(...), $bills);
     }
 
     /**
