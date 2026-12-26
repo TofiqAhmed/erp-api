@@ -10,7 +10,8 @@ use Illuminate\Support\Collection;
  * Stock in hand per Tally stock item, worked out the way Tally's Stock
  * Summary is: the item's opening balance, plus everything received, less
  * everything issued, up to the date asked for. A physical count resets the
- * item to the quantity counted, taken as the stock at the end of that day.
+ * item to the quantity counted, at the point it was entered: what moved later
+ * that day still counts.
  */
 class TallyStockBalanceService
 {
@@ -25,18 +26,22 @@ class TallyStockBalanceService
 
         $moves = $lines()
             ->where('is_physical_count', false)
+            // Lines of cost alone move nothing.
+            ->where('qty', '!=', 0)
             ->groupBy('stock_item')
             ->toBase()
             ->selectRaw('stock_item, sum(case when qty > 0 then qty else 0 end) as inward, sum(case when qty < 0 then -qty else 0 end) as outward, max(voucher_date) as last_moved_on')
             ->get()
             ->keyBy('stock_item');
 
-        $counts = $this->latestCounts($lines()->where('is_physical_count', true)->get(['stock_item', 'voucher_date', 'qty']));
+        $counts = $this->latestCounts($lines()->where('is_physical_count', true)->get(['stock_item', 'voucher_date', 'tally_voucher_id', 'qty']));
         $movedBeforeCount = $counts->isEmpty() ? collect() : $lines()
             ->where('is_physical_count', false)
             ->where(function ($query) use ($counts): void {
                 foreach ($counts as $item => $count) {
-                    $query->orWhere(fn ($q) => $q->where('stock_item', $item)->where('voucher_date', '<=', $count['date']));
+                    $query->orWhere(fn ($q) => $q->where('stock_item', $item)->where(fn ($before) => $before
+                        ->where('voucher_date', '<', $count['date'])
+                        ->orWhere(fn ($day) => $day->where('voucher_date', $count['date'])->where('tally_voucher_id', '<', $count['voucher']))));
                 }
             })
             ->groupBy('stock_item')
@@ -75,7 +80,9 @@ class TallyStockBalanceService
     /**
      * What the stock in hand is worth, by each item's costing method in Tally:
      * first-in first-out (what is left is the stock received last) or average
-     * cost. Items with nothing in hand, or no known cost, are left out.
+     * cost. Stock below zero takes its average cost off the total, whatever the
+     * method, as in Tally. Items with nothing in hand, or no known cost, are
+     * left out.
      *
      * @param  Collection<string, array{closing: float}>  $balances  As balances() gives them for the same day
      * @return array<string, float> by stock item name
@@ -87,15 +94,11 @@ class TallyStockBalanceService
         foreach ($this->receipts($company, $asOf) as $item => $received) {
             $onHand = (float) ($balances[$item]['closing'] ?? 0);
 
-            if ($onHand <= 0) {
-                continue;
-            }
-
-            $value = $received['fifo']
+            $value = $received['fifo'] && $onHand > 0
                 ? $this->valueOfLatest($received['layers'], $onHand)
                 : $onHand * ($this->averageCost($received['layers']) ?? 0.0);
 
-            if ($value > 0) {
+            if ($value != 0) {
                 $values[$item] = $value;
             }
         }
@@ -105,7 +108,8 @@ class TallyStockBalanceService
 
     /**
      * Average cost per unit: the opening value and everything received, over
-     * the opening quantity and every quantity received.
+     * the opening quantity and every quantity received, both less what was
+     * returned to suppliers.
      *
      * @return array<string, float> by stock item name
      */
@@ -118,8 +122,11 @@ class TallyStockBalanceService
     }
 
     /**
-     * Each item's opening stock, then what was bought or made, oldest first.
-     * The value of a purchase includes its customs, clearing and freight.
+     * Each item's opening stock, then what was bought or made, oldest first,
+     * with what went back to suppliers as less than nothing. The value of a
+     * purchase includes its customs, clearing and freight, and what a later
+     * voucher added to the item's cost without a quantity. With only opening
+     * stock to add to, such a cost stands by itself with a quantity of 0.
      *
      * @return array<string, array{fifo: bool, layers: list<array{qty: float, value: float}>}> by stock item name
      */
@@ -127,14 +134,15 @@ class TallyStockBalanceService
     {
         $lines = TallyStockLine::query()
             ->where('company_name', $company)
-            ->whereIn('base_type', ['Purchase', 'Stock Journal'])
-            ->where('qty', '>', 0)
+            ->where(fn ($query) => $query
+                ->where(fn ($q) => $q->whereIn('base_type', ['Purchase', 'Stock Journal'])->where('qty', '>=', 0))
+                ->orWhere('base_type', 'Debit Note'))
             ->where('voucher_date', '<=', $asOf)
             ->orderBy('voucher_date')
             ->orderBy('tally_voucher_id')
             ->orderBy('id')
             ->toBase()
-            ->get(['stock_item', 'qty', 'amount', 'landed_cost'])
+            ->get(['stock_item', 'base_type', 'qty', 'amount', 'landed_cost'])
             ->groupBy('stock_item');
 
         $receipts = [];
@@ -145,8 +153,23 @@ class TallyStockBalanceService
                 ? [['qty' => $openingQty, 'value' => abs($this->number($item->payload['openingvalue'] ?? null))]]
                 : [];
 
+            $lastPurchase = null;
+
             foreach ($lines->get($item->name, []) as $line) {
-                $layers[] = ['qty' => (float) $line->qty, 'value' => (float) $line->amount + (float) $line->landed_cost];
+                $qty = (float) $line->qty;
+                $value = ((float) $line->amount + (float) $line->landed_cost) * ($line->base_type === 'Debit Note' ? -1 : 1);
+
+                if ($qty == 0 && $lastPurchase !== null) {
+                    $layers[$lastPurchase]['value'] += $value;
+
+                    continue;
+                }
+
+                $layers[] = ['qty' => $qty, 'value' => $value];
+
+                if ($qty > 0) {
+                    $lastPurchase = array_key_last($layers);
+                }
             }
 
             $receipts[$item->name] = [
@@ -171,7 +194,9 @@ class TallyStockBalanceService
 
     /**
      * The value of the last $qty units received. Stock beyond everything
-     * received (returned or counted in) is taken at the oldest cost.
+     * received (returned or counted in) is taken at the oldest cost. Goods
+     * sent back to a supplier since are looked for further back, and leave at
+     * the amount they were sent back for.
      *
      * @param  list<array{qty: float, value: float}>  $layers
      */
@@ -181,6 +206,13 @@ class TallyStockBalanceService
         $unitCost = 0.0;
 
         foreach (array_reverse($layers) as $layer) {
+            if ($layer['qty'] <= 0) {
+                $qty -= $layer['qty'];
+                $value += $layer['value'];
+
+                continue;
+            }
+
             $unitCost = $layer['value'] / $layer['qty'];
             $taken = min($qty, $layer['qty']);
             $value += $taken * $unitCost;
@@ -203,10 +235,11 @@ class TallyStockBalanceService
     }
 
     /**
-     * Each item's last count: the day and the total counted that day.
+     * Each item's last count: the day, the total counted that day and the
+     * voucher it was last counted in.
      *
      * @param  Collection<int, TallyStockLine>  $countLines
-     * @return Collection<string, array{date: string, qty: float}>
+     * @return Collection<string, array{date: string, qty: float, voucher: int}>
      */
     private function latestCounts(Collection $countLines): Collection
     {
@@ -215,9 +248,12 @@ class TallyStockBalanceService
             ->map(function (Collection $lines): array {
                 $date = $lines->max(fn (TallyStockLine $line): string => $line->voucher_date->toDateString());
 
+                $counted = $lines->filter(fn (TallyStockLine $line): bool => $line->voucher_date->toDateString() === $date);
+
                 return [
                     'date' => $date,
-                    'qty' => (float) $lines->filter(fn (TallyStockLine $line): bool => $line->voucher_date->toDateString() === $date)->sum('qty'),
+                    'qty' => (float) $counted->sum('qty'),
+                    'voucher' => (int) $counted->max('tally_voucher_id'),
                 ];
             });
     }

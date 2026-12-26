@@ -209,6 +209,7 @@ class InventoryReportController extends Controller
         return TallyStockLine::query()
             ->where('company_name', $company)
             ->where('base_type', 'Purchase')
+            ->where('qty', '!=', 0)
             ->whereBetween('voucher_date', [$from->toDateString(), $to->toDateString()])
             ->distinct()
             ->count('tally_voucher_id');

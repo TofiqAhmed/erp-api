@@ -66,10 +66,22 @@ class TallySalesAndStockTest extends TestCase
         $this->actingAsUserOf(null, 'inventory.view');
         $rice = collect($this->getJson('/api/v1/stock')->json('data'))->firstWhere('product.part_no', '101003');
 
-        // Counted 120 at the end of 4 March, then 3 journalled out on the 5th.
+        // Counted 120 after the purchase of 4 March, then 3 journalled out on the 5th.
         $this->assertEquals(117, $rice['closing']);
         $this->assertEquals(-7, $rice['count_adjustment']);
         $this->assertSame('2026-03-04', $rice['counted_on']);
+    }
+
+    public function test_what_moves_after_a_count_on_the_same_day_still_counts(): void
+    {
+        $this->sampleBook();
+        $this->send([$this->voucher('count-1', 'Physical Stock', '2026-03-06', '0', [[self::RICE, '120.00 Bag', true]])]);
+        $this->send([$this->voucher('inv-late', 'E CASH INVOICE', '2026-03-06', '115.00', [[self::RICE, '4.00 Bag', false]])]);
+
+        $this->actingAsUserOf(null, 'inventory.view');
+        $rice = collect($this->getJson('/api/v1/stock')->json('data'))->firstWhere('product.part_no', '101003');
+
+        $this->assertEquals(116, $rice['closing']);
     }
 
     public function test_stock_filters_by_search_and_status(): void

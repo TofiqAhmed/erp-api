@@ -76,7 +76,7 @@ class InventoryReportDetailController extends Controller
             ->when($item, fn (Builder $query, string $name) => $query->where('stock_item', $name))
             ->when($filters['kind'] ?? null, fn (Builder $query, string $kind) => match ($kind) {
                 'sales' => $query->whereIn('base_type', $salesTypes),
-                'purchases' => $query->where('base_type', 'Purchase'),
+                'purchases' => $query->where('base_type', 'Purchase')->where('qty', '!=', 0),
                 default => $query->whereNotIn('base_type', [...$salesTypes, 'Purchase']),
             })
             ->when($filters['search'] ?? null, function (Builder $query, string $search) use ($hiddenParties): void {

@@ -71,6 +71,57 @@ class InventoryReportTest extends TestCase
         $this->assertEquals([120, 1400, 11.6667], [$row['on_hand'], $row['stock_value_sar'], $row['unit_cost_sar']]);
     }
 
+    public function test_stock_below_zero_takes_its_average_cost_off_the_value(): void
+    {
+        $sago = TallyMaster::query()->where('name', self::SAGO)->firstOrFail();
+        $sago->update(['payload' => [...$sago->payload, 'openingvalue' => '-1000.00', 'costingmethod' => 'FIFO Perpetual']]);
+        // 50 at 20 each and 50 at 40: 30 on average. 10 more are sold than there were.
+        $this->send([
+            $this->voucher('pur-3', 'Credit Purchase', today()->subDay()->toDateString(), '2000.00', [[self::SAGO, '50.00 Bag', true, '-2000.00']]),
+            $this->voucher('inv-9', 'E CASH INVOICE', today()->toDateString(), '115.00', [[self::SAGO, '50.00 Bag', false]]),
+        ]);
+        $this->actingAsUserOf($this->ksa, 'reports.inventory');
+
+        $response = $this->getJson(self::URL)->assertOk();
+
+        $row = collect($response->json('products'))->firstWhere('product.part_no', '101004');
+        $this->assertEquals([-10, 30, -300], [$row['on_hand'], $row['unit_cost_sar'], $row['stock_value_sar']]);
+        $this->assertEquals(700, $response->json('summary.stock_value_sar'));
+    }
+
+    public function test_cost_added_without_a_quantity_counts_and_a_return_to_the_supplier_leaves_the_average(): void
+    {
+        $day = today()->subDay()->toDateString();
+        $this->send([
+            $this->voucher('pur-4', 'Credit Purchase', $day, '160.00', [[self::RICE, '', true, '-160.00']]),
+            $this->voucher('ret-1', 'Debit Note', today()->toDateString(), '360.00', [[self::RICE, '20.00 Bag', false, '360.00']]),
+        ]);
+        $this->actingAsUserOf($this->ksa, 'reports.inventory');
+
+        $response = $this->getJson(self::URL)->assertOk()->assertJsonPath('summary.purchases.vouchers', 1);
+
+        // 900 for 100, 500 for 40 and 160 of cost, less the 20 sent back at 360: 1,200 for 120.
+        $row = collect($response->json('products'))->firstWhere('product.part_no', '101003');
+        $this->assertEquals([80, 10, 800], [$row['on_hand'], $row['unit_cost_sar'], $row['stock_value_sar']]);
+    }
+
+    public function test_a_fifo_item_keeps_cost_added_before_any_purchase_apart_and_gives_back_returns_at_their_amount(): void
+    {
+        $sago = TallyMaster::query()->where('name', self::SAGO)->firstOrFail();
+        $sago->update(['payload' => [...$sago->payload, 'openingvalue' => '-1000.00', 'costingmethod' => 'FIFO Perpetual']]);
+        $day = fn (int $daysAgo): string => today()->subDays($daysAgo)->toDateString();
+        // -10 in hand, then 30 bought at 40 and 5 of them sent back for 150.
+        $this->send([$this->voucher('cost-1', 'Credit Purchase', $day(4), '70.00', [[self::SAGO, '', true, '-70.00']])]);
+        $this->send([$this->voucher('pur-5', 'Credit Purchase', $day(1), '1200.00', [[self::SAGO, '30.00 Bag', true, '-1200.00']])]);
+        $this->send([$this->voucher('ret-2', 'Debit Note', $day(0), '150.00', [[self::SAGO, '5.00 Bag', false, '150.00']])]);
+        $this->actingAsUserOf($this->ksa, 'reports.inventory');
+
+        $row = collect($this->getJson(self::URL)->assertOk()->json('products'))->firstWhere('product.part_no', '101004');
+
+        // 15 left: 20 of the last purchase at 40, less the 5 sent back at 30.
+        $this->assertEquals([15, 650], [$row['on_hand'], $row['stock_value_sar']]);
+    }
+
     public function test_a_period_moves_the_sales_and_shows_the_stock_as_it_stood_at_its_end(): void
     {
         $this->actingAsUserOf($this->ksa, 'reports.inventory');

@@ -2,7 +2,7 @@
 
 namespace App\Modules\TallySync\Console\Commands;
 
-use App\Modules\TallySync\Models\TallyStockLine;
+use App\Modules\TallySync\Models\TallyMaster;
 use App\Modules\TallySync\Models\TallyVoucher;
 use App\Modules\TallySync\Services\TallyStockAndSalesWriter;
 use Illuminate\Console\Command;
@@ -12,7 +12,7 @@ class RebuildTallyStockAndSales extends Command
 {
     protected $signature = 'tally-sync:rebuild-stock-and-sales
         {--company= : Only this Tally company (default: all)}
-        {--base-type= : Only vouchers of this Tally base type that have stock lines, such as Purchase (default: all)}';
+        {--base-type= : Only vouchers of this Tally base type, such as Purchase (default: all)}';
 
     protected $description = 'Rebuild the stock lines and sales rows from the vouchers already held. Run once after upgrading; new vouchers keep them up to date.';
 
@@ -22,7 +22,7 @@ class RebuildTallyStockAndSales extends Command
             ->when($this->option('company'), fn ($query, string $company) => $query->where('company_name', $company))
             ->when($this->option('base-type'), fn ($query, string $baseType) => $query->whereIn(
                 'voucher_type',
-                TallyStockLine::query()->where('base_type', $baseType)->distinct()->pluck('voucher_type'),
+                TallyMaster::query()->where('entity', 'voucher_type')->where('parent', $baseType)->pluck('name')->push($baseType)->unique(),
             ));
 
         $bar = $this->output->createProgressBar((clone $vouchers)->count());

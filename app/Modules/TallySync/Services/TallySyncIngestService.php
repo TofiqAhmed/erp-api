@@ -14,6 +14,7 @@ class TallySyncIngestService
     public function __construct(
         private readonly TallyLedgerPostingWriter $postings,
         private readonly TallyStockAndSalesWriter $stockAndSales,
+        private readonly TallyStockItemNames $itemNames,
     ) {}
 
     /**
@@ -136,7 +137,9 @@ class TallySyncIngestService
                 }
 
                 if ($rows !== []) {
+                    $renamed = $entity === 'stock_item' ? $this->itemNames->renamed($companyName, $rows) : [];
                     $model::query()->upsert($rows, ['guid'], $updateColumns);
+                    $this->itemNames->move($companyName, $renamed);
 
                     if ($afterWrite !== null) {
                         $afterWrite(array_column($rows, 'guid'));

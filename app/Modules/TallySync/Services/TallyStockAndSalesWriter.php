@@ -13,7 +13,9 @@ use Illuminate\Support\Collection;
  * be summed without opening each voucher's JSON:
  *
  * - tally_stock_lines: the item lines of invoices, returns and purchases,
- *   both sides of a stock journal and the quantities of a physical count;
+ *   both sides of a stock journal and the quantities of a physical count. A
+ *   purchase line with an amount but no quantity, which only adds to an
+ *   item's cost, is kept with a quantity of 0;
  * - tally_sales: one row per sales invoice and sales return.
  *
  * Only a voucher that stands in Tally's books writes anything: a cancelled,
@@ -32,6 +34,11 @@ class TallyStockAndSalesWriter
     public const PHYSICAL_STOCK = 'Physical Stock';
 
     /**
+     * Base types whose lines may change an item's cost without moving stock.
+     */
+    private const COST_ONLY_TYPES = ['Purchase', 'Debit Note'];
+
+    /**
      * The voucher columns rewrite() reads.
      */
     public const COLUMNS = [
@@ -45,6 +52,8 @@ class TallyStockAndSalesWriter
      * @var array<string, array<string, string>> base type by voucher type, per company
      */
     private array $baseTypes = [];
+
+    public function __construct(private readonly TallyStockItemNames $itemNames) {}
 
     /**
      * Replace what these vouchers wrote with what they hold now.
@@ -62,6 +71,8 @@ class TallyStockAndSalesWriter
 
         $lines = [];
         $sales = [];
+        $presentNames = $vouchers->pluck('company_name')->unique()
+            ->mapWithKeys(fn (string $company): array => [$company => $this->itemNames->current($company)]);
 
         foreach ($vouchers as $voucher) {
             $payload = $voucher->payload ?? [];
@@ -72,7 +83,7 @@ class TallyStockAndSalesWriter
 
             $baseType = $this->baseType($voucher->company_name, $voucher->voucher_type);
             $kind = array_search($baseType, TallySale::BASE_TYPES, true);
-            $stockLines = in_array($baseType, self::NON_STOCK_TYPES, true) ? [] : $this->linesOf($payload, $baseType === self::PHYSICAL_STOCK);
+            $stockLines = in_array($baseType, self::NON_STOCK_TYPES, true) ? [] : $this->linesOf($payload, $baseType);
 
             $landedCosts = $baseType === 'Purchase' ? $this->landedCosts($payload, $stockLines) : [];
 
@@ -85,6 +96,7 @@ class TallyStockAndSalesWriter
                     'base_type' => $baseType,
                     'is_physical_count' => $baseType === self::PHYSICAL_STOCK,
                     ...$line,
+                    'stock_item' => $presentNames[$voucher->company_name][$line['stock_item']] ?? $line['stock_item'],
                     'landed_cost' => $landedCosts[$index] ?? null,
                 ];
             }
@@ -188,8 +200,9 @@ class TallyStockAndSalesWriter
      * @param  array<string, mixed>  $payload
      * @return list<array{stock_item: string, godown: string|null, qty: string, unit: string|null, rate: string|null, amount: string|null}>
      */
-    private function linesOf(array $payload, bool $isPhysicalCount): array
+    private function linesOf(array $payload, string $baseType): array
     {
+        $isPhysicalCount = $baseType === self::PHYSICAL_STOCK;
         $entries = [];
 
         foreach ($payload['inventory_entries'] ?? [] as $entry) {
@@ -223,12 +236,15 @@ class TallyStockAndSalesWriter
         foreach ($entries as $entry) {
             $item = trim((string) $entry['item']);
             [$qty, $unit] = $this->quantity($entry['qty']);
+            $amount = $this->number($entry['amount']);
+
+            if ($qty === null && (float) $amount !== 0.0 && in_array($baseType, self::COST_ONLY_TYPES, true)) {
+                $qty = '0';
+            }
 
             if ($item === '' || $qty === null) {
                 continue;
             }
-
-            $amount = $this->number($entry['amount']);
 
             $lines[] = [
                 'stock_item' => $item,
