@@ -39,6 +39,16 @@ class TallySalesmanMonths
      */
     public function customers(string $company, CarbonInterface $month): Collection
     {
+        return $this->customersBetween($company, $month->copy()->startOfMonth(), $month->copy()->endOfMonth());
+    }
+
+    /**
+     * The same of the days from one date to another.
+     *
+     * @return Collection<int, array{customer: string, salesman: string, sales: float, returns: float, net_sales: float, recovery: float}>
+     */
+    public function customersBetween(string $company, CarbonInterface $from, CarbonInterface $to): Collection
+    {
         $this->groups->load($company);
 
         // The database may return a name in another case than the ledger's.
@@ -64,7 +74,7 @@ class TallySalesmanMonths
             ->whereNotIn('tally_vouchers.voucher_type', $this->voucherTypes->offBooks($company))
             ->where('tally_vouchers.is_cancelled', false)
             ->where('tally_vouchers.deleted_in_tally', false)
-            ->whereBetween('tally_vouchers.voucher_date', [$month->copy()->startOfMonth()->toDateString(), $month->copy()->endOfMonth()->toDateString()])
+            ->whereBetween('tally_vouchers.voucher_date', [$from->toDateString(), $to->toDateString()])
             ->toBase()
             ->groupBy('tally_ledger_postings.ledger_name')
             ->selectRaw('tally_ledger_postings.ledger_name as ledger_name')

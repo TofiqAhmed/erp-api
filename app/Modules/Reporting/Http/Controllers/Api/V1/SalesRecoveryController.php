@@ -79,6 +79,9 @@ class SalesRecoveryController extends Controller
         $filters = $request->validate([
             'month' => ['required', 'date_format:Y-m'],
             'salesman' => ['required', 'string', 'max:255'],
+            // Only some days of the month.
+            'from' => ['nullable', 'required_with:to', 'date_format:Y-m-d'],
+            'to' => ['nullable', 'required_with:from', 'date_format:Y-m-d', 'after_or_equal:from'],
         ]);
         $company = $this->context->tallyCompany();
 
@@ -87,11 +90,13 @@ class SalesRecoveryController extends Controller
         }
 
         $month = Carbon::createFromFormat('!Y-m', $filters['month']);
+        $from = isset($filters['from']) ? Carbon::parse($filters['from']) : $month;
+        $to = isset($filters['to']) ? Carbon::parse($filters['to']) : $month->copy()->endOfMonth();
         $accounts = $this->groups->accountNumbers($company);
-        $collectors = $this->collectors($company, $month);
+        $collectors = $this->collectors($company, $from, $to);
 
         return response()->json([
-            'customers' => $this->months->customers($company, $month)
+            'customers' => $this->months->customersBetween($company, $from, $to)
                 ->where('salesman', $filters['salesman'])
                 ->sortByDesc('net_sales')
                 ->map(fn (array $row): array => [
@@ -104,13 +109,13 @@ class SalesRecoveryController extends Controller
     }
 
     /**
-     * Who took each customer's money in the month, the most first.
+     * Who took each customer's money in the days, the most first.
      *
      * @return Collection<string, list<array{name: string, amount: float}>> By the customer's upper-case name
      */
-    private function collectors(string $company, Carbon $month): Collection
+    private function collectors(string $company, Carbon $from, Carbon $to): Collection
     {
-        return $this->receipts->receipts($company, $month, $month->copy()->endOfMonth())
+        return $this->receipts->receipts($company, $from, $to)
             ->flatMap(fn (array $receipt): array => array_map(fn (array $line): array => [
                 'customer' => mb_strtoupper($line['customer']), 'name' => $receipt['salesman'], 'amount' => $line['amount'],
             ], $receipt['lines']))

@@ -35,7 +35,7 @@ class TallyRecoveryReader
     public function __construct(private readonly TallyCustomerGroups $groups) {}
 
     /**
-     * @return Collection<int, array{date: string, voucher_number: string|null, mode: 'cash'|'bank', salesman: string, credited: float, discount: float, rounded_off: float, discount_ledgers: list<string>, lines: list<array{customer: string, receipt_no: string|null, amount: float, bills: list<array{name: string, amount: float}>}>}>
+     * @return Collection<int, array{date: string, voucher_number: string|null, mode: 'cash'|'bank', salesman: string, credited: float, discount: float, rounded_off: float, discount_ledgers: list<string>, lines: list<array{customer: string, receipt_no: string|null, amount: float}>}>
      */
     public function receipts(string $company, CarbonInterface $from, CarbonInterface $to): Collection
     {
@@ -89,7 +89,7 @@ class TallyRecoveryReader
             $groups = $this->groups->groupsOf($ledger);
 
             if ($this->groups->isCustomer($ledger)) {
-                $lines[] = ['customer' => $ledger, 'receipt_no' => $this->receiptNumber($entry), 'amount' => $amount, 'bills' => $this->billsPaid($entry)];
+                $lines[] = ['customer' => $ledger, 'receipt_no' => $this->receiptNumber($entry), 'amount' => $amount];
             } elseif ($amount < 0 && array_intersect(self::BANK_GROUPS, $groups) !== []) {
                 $mode = 'bank';
             } elseif ($amount < 0 && in_array(self::CASH_GROUP, $groups, true)) {
@@ -135,23 +135,6 @@ class TallyRecoveryReader
         }
 
         return $this->groups->salesmanOf($customer) ?? self::UNASSIGNED;
-    }
-
-    /**
-     * The bills the line is set against; what is paid on account names none.
-     *
-     * @param  array<string, mixed>  $entry
-     * @return list<array{name: string, amount: float}>
-     */
-    private function billsPaid(array $entry): array
-    {
-        $allocations = $entry['extra']['billallocations'] ?? [];
-
-        return collect(array_is_list($allocations) ? $allocations : [$allocations])
-            ->filter(fn (array $bill): bool => ($bill['billtype'] ?? null) === 'Agst Ref' && isset($bill['name']))
-            ->map(fn (array $bill): array => ['name' => (string) $bill['name'], 'amount' => (float) ($bill['amount'] ?? 0)])
-            ->values()
-            ->all();
     }
 
     /**

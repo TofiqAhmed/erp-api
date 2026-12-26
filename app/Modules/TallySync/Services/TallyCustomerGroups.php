@@ -59,6 +59,14 @@ class TallyCustomerGroups
     }
 
     /**
+     * @return list<string>
+     */
+    public function salesmen(): array
+    {
+        return collect($this->salesmen)->filter($this->isSalesman(...))->sort()->values()->all();
+    }
+
+    /**
      * Whether the name is a salesman's: the office collects too, but is none.
      */
     public function isSalesman(string $name): bool

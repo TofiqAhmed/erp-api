@@ -3,8 +3,7 @@
 return [
     /*
      * The salesmen's commission: this percentage of the money each collected,
-     * after taking out the VAT of the bills it paid. `vat_percent` is only for
-     * money that names no bill the ERP has.
+     * after taking out the VAT included in it: recovery x 100 / 115.
      */
     'commission' => ['percent' => 3, 'vat_percent' => 15],
 
