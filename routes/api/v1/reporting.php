@@ -14,6 +14,7 @@ use App\Modules\Reporting\Http\Controllers\Api\V1\RecoveryOverdueController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\RecoveryReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\SalesCommissionController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\SalesItemQuantityController;
+use App\Modules\Reporting\Http\Controllers\Api\V1\SalesmanCoverController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\SalesRecoveryController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\SalesReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\SalesReportDetailController;
@@ -40,6 +41,8 @@ Route::middleware('org-auth')->group(function (): void {
     Route::get('reports/recovery/outstanding', RecoveryOutstandingController::class);
     Route::get('reports/recovery/overdue', RecoveryOverdueController::class);
     Route::get('reports/recovery/commission', SalesCommissionController::class);
+    Route::post('reports/recovery/covers', [SalesmanCoverController::class, 'store']);
+    Route::delete('reports/recovery/covers/{cover}', [SalesmanCoverController::class, 'destroy'])->whereNumber('cover');
     Route::get('reports/recovery/sales', SalesRecoveryController::class);
     Route::get('reports/recovery/sales/customers', [SalesRecoveryController::class, 'customers']);
     Route::get('reports/employee-documents', EmployeeDocumentsReportController::class);

@@ -50,43 +50,66 @@ class SalesCommissionTest extends TestCase
         $rows = collect($response->json('salesmen'))->keyBy('salesman');
 
         $this->assertEqualsCanonicalizing(['Khadim', 'Noman'], $rows->keys()->all());
-        $this->assertEquals(['salesman' => 'Khadim', 'sales' => 5000, 'recovery' => 1150, 'vat' => 150, 'unbilled' => 1150, 'without_vat' => 1000, 'commission' => 30, 'payable' => 30], $rows['Khadim']);
+        $this->assertEquals(['salesman' => 'Khadim', 'sales' => 5000, 'sold' => [['customers_of' => 'Khadim', 'from' => '2026-11-01', 'to' => '2026-11-30', 'sales' => 5000]], 'recovery' => 1150, 'vat' => 150, 'without_vat' => 1000, 'commission' => 30, 'payable' => 30], $rows['Khadim']);
         // 1,155 less the discount of 5; the half riyal rounded off is left in.
-        $this->assertEquals(['salesman' => 'Noman', 'sales' => 0, 'recovery' => 1150, 'vat' => 150, 'unbilled' => 1155, 'without_vat' => 1000, 'commission' => 30, 'payable' => 30], $rows['Noman']);
+        $this->assertEquals(['salesman' => 'Noman', 'sales' => 0, 'sold' => [], 'recovery' => 1150, 'vat' => 150, 'without_vat' => 1000, 'commission' => 30, 'payable' => 30], $rows['Noman']);
 
         $this->getJson(self::URL.'&salesman[]=Noman')->assertOk()->assertJsonPath('salesmen.*.salesman', ['Noman']);
     }
 
-    public function test_the_vat_is_that_of_the_bills_paid_in_tally(): void
+    public function test_the_sales_of_covered_days_go_to_the_one_who_covered(): void
     {
-        $withVat = function (string $guid, string $amount, string $vat): array {
-            $bill = $this->entry($guid, 'E CREDIT INVOICE', '2026-10-01', 'Bakala', '-'.$amount);
-            $bill['payload']['ledger_entries'][] = ['ledger_name' => 'VAT', 'amount_raw' => $vat];
-
-            return $bill;
-        };
-        $receipt = $this->entry('r-9', 'Cash Receipt', '2026-11-23', 'Bakala', '1100.00', 'Noman Recovery');
-        $receipt['payload']['ledger_entries'][0]['extra'] = ['billallocations' => [
-            ['name' => 'B-1', 'billtype' => 'Agst Ref', 'amount' => '500.00'],
-            ['name' => 'B-2', 'billtype' => 'Agst Ref', 'amount' => '485.00'],
-            ['billtype' => 'On Account', 'amount' => '115.00'],
-        ]];
-        // A tenth of the first bill is VAT, and the second has none.
-        $this->send([$withVat('b-1', '1000.00', '100.00'), $withVat('b-2', '485.00', '0.00'), $receipt]);
+        $this->send([
+            $this->entry('s-2', 'E CREDIT INVOICE', '2026-11-17', 'Bakala', '-300.00'),
+            $this->entry('s-3', 'E CREDIT INVOICE', '2026-11-18', 'Bakala', '-20.00'),
+        ]);
         $this->actingAsUserOf($this->ksa, 'reports.recovery');
+        $cover = ['salesman' => 'Khadim', 'covered_by' => 'Noman', 'from_date' => '2026-10-20', 'to_date' => '2026-11-17'];
+        $id = $this->postJson('/api/v1/reports/recovery/covers', $cover)->assertCreated()->json('id');
 
-        $row = collect($this->getJson(self::URL)->assertOk()->json('salesmen'))->firstWhere('salesman', 'Noman');
-        // 150 is of the receipt that names no bill, and 50 + 0 + 15 of this one.
-        $this->assertEquals([2250, 215, 1270, 2035], [$row['recovery'], $row['vat'], $row['unbilled'], $row['without_vat']]);
+        $response = $this->getJson(self::URL)->assertOk()
+            ->assertJsonPath('covers', [['id' => $id, ...$cover]])
+            ->assertJsonPath('salesman_options', ['Khadim', 'Noman']);
+        $rows = collect($response->json('salesmen'))->keyBy('salesman');
+        $this->assertEquals([['customers_of' => 'Khadim', 'from' => '2026-11-18', 'to' => '2026-11-30', 'sales' => 20]], $rows['Khadim']['sold']);
+        $this->assertEquals([['customers_of' => 'Khadim', 'from' => '2026-11-01', 'to' => '2026-11-17', 'sales' => 5300]], $rows['Noman']['sold']);
+        // The commission stays with whoever collected.
+        $this->assertEquals([20, 30, 5300, 30], [$rows['Khadim']['sales'], $rows['Khadim']['commission'], $rows['Noman']['sales'], $rows['Noman']['commission']]);
+
+        $customers = '/api/v1/reports/recovery/sales/customers?month=2026-11&salesman=Khadim&from=2026-11-01&to=2026-11-17';
+        $this->assertEquals(5300, $this->getJson($customers)->assertOk()->json('customers.0.net_sales'));
+
+        $this->deleteJson("/api/v1/reports/recovery/covers/$id")->assertNoContent();
+        $this->assertEquals(5320, collect($this->getJson(self::URL)->json('salesmen'))->firstWhere('salesman', 'Khadim')['sales']);
     }
 
-    public function test_the_amount_to_pay_keeps_its_halalas(): void
+    public function test_a_cover_needs_two_salesmen_and_days_nobody_else_covers(): void
+    {
+        $this->actingAsUserOf($this->ksa, 'reports.recovery');
+        $url = '/api/v1/reports/recovery/covers';
+        $cover = ['salesman' => 'Khadim', 'covered_by' => 'Noman', 'from_date' => '2026-11-01', 'to_date' => '2026-11-17'];
+
+        $this->postJson($url, [...$cover, 'covered_by' => 'Khadim'])->assertJsonValidationErrors('covered_by');
+        $this->postJson($url, [...$cover, 'covered_by' => 'Office'])->assertJsonValidationErrors('covered_by');
+        $this->postJson($url, [...$cover, 'to_date' => '2026-10-31'])->assertJsonValidationErrors('to_date');
+        $id = $this->postJson($url, $cover)->assertCreated()->json('id');
+        $this->postJson($url, [...$cover, 'from_date' => '2026-11-17', 'to_date' => '2026-11-20'])->assertJsonValidationErrors('from_date');
+        $this->postJson($url, [...$cover, 'from_date' => '2026-11-18', 'to_date' => '2026-11-20'])->assertCreated();
+
+        $this->actingAsUserOf($this->uae, 'reports.recovery');
+        $this->postJson($url, $cover)->assertForbidden();
+        $this->deleteJson("$url/$id")->assertForbidden();
+        $this->actingAsUserOf(null, 'reports.sales');
+        $this->deleteJson("$url/$id")->assertForbidden();
+    }
+
+    public function test_the_amount_to_pay_is_rounded_to_whole_riyals(): void
     {
         $this->send([$this->entry('r-5', 'Cash Receipt', '2026-11-22', 'Bakala', '1000.00', 'Khadim Recovery')]);
         $this->actingAsUserOf($this->ksa, 'reports.recovery');
 
         $row = collect($this->getJson(self::URL)->assertOk()->json('salesmen'))->firstWhere('salesman', 'Khadim');
-        $this->assertEquals([2150, 1869.57, 56.09, 56.09], [$row['recovery'], $row['without_vat'], $row['commission'], $row['payable']]);
+        $this->assertEquals([2150, 1869.57, 56.09, 56], [$row['recovery'], $row['without_vat'], $row['commission'], $row['payable']]);
     }
 
     public function test_it_is_kept_from_other_companies_and_needs_the_permission(): void
