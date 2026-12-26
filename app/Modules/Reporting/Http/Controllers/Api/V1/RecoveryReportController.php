@@ -9,6 +9,7 @@ use App\Modules\TallySync\Services\TallyRecoveryReader;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 
 /**
@@ -265,7 +266,7 @@ class RecoveryReportController extends Controller
                 'voucher_number' => $receipt['voucher_number'],
                 'mode' => $receipt['mode'],
                 'salesman' => $receipt['salesman'],
-                ...$line,
+                ...Arr::except($line, 'bills'),
             ], $receipt['lines']))
             ->sortByDesc('date')
             ->values();

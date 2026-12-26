@@ -35,7 +35,7 @@ class TallyRecoveryReader
     public function __construct(private readonly TallyCustomerGroups $groups) {}
 
     /**
-     * @return Collection<int, array{date: string, voucher_number: string|null, mode: 'cash'|'bank', salesman: string, credited: float, discount: float, discount_ledgers: list<string>, lines: list<array{customer: string, receipt_no: string|null, amount: float}>}>
+     * @return Collection<int, array{date: string, voucher_number: string|null, mode: 'cash'|'bank', salesman: string, credited: float, discount: float, rounded_off: float, discount_ledgers: list<string>, lines: list<array{customer: string, receipt_no: string|null, amount: float, bills: list<array{name: string, amount: float}>}>}>
      */
     public function receipts(string $company, CarbonInterface $from, CarbonInterface $to): Collection
     {
@@ -78,6 +78,7 @@ class TallyRecoveryReader
 
         $lines = [];
         $discount = 0.0;
+        $roundedOff = 0.0;
         $discountLedgers = [];
         $moneyLedgers = [];
         $mode = 'cash';
@@ -88,13 +89,14 @@ class TallyRecoveryReader
             $groups = $this->groups->groupsOf($ledger);
 
             if ($this->groups->isCustomer($ledger)) {
-                $lines[] = ['customer' => $ledger, 'receipt_no' => $this->receiptNumber($entry), 'amount' => $amount];
+                $lines[] = ['customer' => $ledger, 'receipt_no' => $this->receiptNumber($entry), 'amount' => $amount, 'bills' => $this->billsPaid($entry)];
             } elseif ($amount < 0 && array_intersect(self::BANK_GROUPS, $groups) !== []) {
                 $mode = 'bank';
             } elseif ($amount < 0 && in_array(self::CASH_GROUP, $groups, true)) {
                 $moneyLedgers[] = $ledger;
             } elseif ($amount < 0) {
                 $discount -= $amount;
+                $roundedOff -= preg_match('/^round/i', $ledger) === 1 ? $amount : 0;
                 $discountLedgers[] = $ledger;
             }
         }
@@ -110,6 +112,8 @@ class TallyRecoveryReader
             'salesman' => $this->salesman($moneyLedgers, (string) ($payload['narration'] ?? ''), $lines[0]['customer']),
             'credited' => array_sum(array_column($lines, 'amount')),
             'discount' => $discount,
+            // The part of the discount that only rounds the amount off.
+            'rounded_off' => $roundedOff,
             'discount_ledgers' => array_values(array_unique($discountLedgers)),
             'lines' => $lines,
         ];
@@ -131,6 +135,23 @@ class TallyRecoveryReader
         }
 
         return $this->groups->salesmanOf($customer) ?? self::UNASSIGNED;
+    }
+
+    /**
+     * The bills the line is set against; what is paid on account names none.
+     *
+     * @param  array<string, mixed>  $entry
+     * @return list<array{name: string, amount: float}>
+     */
+    private function billsPaid(array $entry): array
+    {
+        $allocations = $entry['extra']['billallocations'] ?? [];
+
+        return collect(array_is_list($allocations) ? $allocations : [$allocations])
+            ->filter(fn (array $bill): bool => ($bill['billtype'] ?? null) === 'Agst Ref' && isset($bill['name']))
+            ->map(fn (array $bill): array => ['name' => (string) $bill['name'], 'amount' => (float) ($bill['amount'] ?? 0)])
+            ->values()
+            ->all();
     }
 
     /**
