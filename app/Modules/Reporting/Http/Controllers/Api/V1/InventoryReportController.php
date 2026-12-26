@@ -19,10 +19,10 @@ use Illuminate\Support\Collection;
  * TallyStockBalanceService): what is low, out or negative, how fast it
  * sells and how many days the stock left will last.
  *
- * Tally values most items first-in first-out, which the ERP cannot
- * reproduce, so the stock value here is an estimate at average cost: the
- * opening value plus every purchase, over the opening quantity plus every
- * quantity bought.
+ * The stock value is worked out from the synced vouchers by each item's own
+ * costing method in Tally, with customs and freight in the cost (see
+ * TallyStockBalanceService::stockValues). It comes close to Tally's Stock
+ * Summary but is not read from it.
  */
 class InventoryReportController extends Controller
 {
@@ -113,7 +113,7 @@ class InventoryReportController extends Controller
     {
         $balances = $this->balances->balances($company, $today);
         $products = $this->products->byItemName($company, null, ['category.parent']);
-        $costs = $this->balances->averageCosts($company, $today);
+        $values = $this->balances->stockValues($company, $today, $balances);
 
         $sold = TallyStockLine::query()
             ->where('company_name', $company)
@@ -125,7 +125,7 @@ class InventoryReportController extends Controller
             ->pluck('qty', 'stock_item');
 
         return $balances
-            ->map(function (array $balance, string $item) use ($products, $costs, $sold, $threshold): ?array {
+            ->map(function (array $balance, string $item) use ($products, $values, $sold, $threshold): ?array {
                 $product = $products->get($item);
                 $onHand = $balance['closing'];
 
@@ -135,7 +135,7 @@ class InventoryReportController extends Controller
 
                 $soldQty = max((float) ($sold[$item] ?? 0), 0.0);
                 $perDay = $soldQty / self::SALES_WINDOW_DAYS;
-                $unitCost = $costs[$item] ?? null;
+                $value = $values[$item] ?? null;
 
                 return [
                     'key' => (string) $product->id,
@@ -149,8 +149,8 @@ class InventoryReportController extends Controller
                     },
                     'on_hand' => round($onHand, 3),
                     'unit' => $balance['unit'] ?? $product->unit,
-                    'unit_cost_sar' => $unitCost === null ? null : round($unitCost, 4),
-                    'stock_value_sar' => $unitCost !== null && $onHand > 0 ? round($onHand * $unitCost, 2) : 0.0,
+                    'unit_cost_sar' => $value === null ? null : round($value / $onHand, 4),
+                    'stock_value_sar' => round($value ?? 0.0, 2),
                     'sold_recently' => round($soldQty, 3),
                     'days_left' => $perDay > 0 ? round(max($onHand, 0) / $perDay, 1) : null,
                     'last_moved_on' => $balance['last_moved_on'],

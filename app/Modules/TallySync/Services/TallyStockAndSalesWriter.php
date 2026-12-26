@@ -74,7 +74,9 @@ class TallyStockAndSalesWriter
             $kind = array_search($baseType, TallySale::BASE_TYPES, true);
             $stockLines = in_array($baseType, self::NON_STOCK_TYPES, true) ? [] : $this->linesOf($payload, $baseType === self::PHYSICAL_STOCK);
 
-            foreach ($stockLines as $line) {
+            $landedCosts = $baseType === 'Purchase' ? $this->landedCosts($payload, $stockLines) : [];
+
+            foreach ($stockLines as $index => $line) {
                 $lines[] = [
                     'tally_voucher_id' => $voucher->id,
                     'company_name' => $voucher->company_name,
@@ -83,6 +85,7 @@ class TallyStockAndSalesWriter
                     'base_type' => $baseType,
                     'is_physical_count' => $baseType === self::PHYSICAL_STOCK,
                     ...$line,
+                    'landed_cost' => $landedCosts[$index] ?? null,
                 ];
             }
 
@@ -127,6 +130,43 @@ class TallyStockAndSalesWriter
         }
 
         return null;
+    }
+
+    /**
+     * Expenses such as customs and freight that the voucher adds to the cost
+     * of its items ("Appropriate by Value" or "by Quantity"), shared out over
+     * the lines the way Tally does.
+     *
+     * @param  array<string, mixed>  $payload
+     * @param  list<array{qty: string, amount: string|null}>  $lines
+     * @return array<int, float> by line index
+     */
+    private function landedCosts(array $payload, array $lines): array
+    {
+        $costs = [];
+
+        foreach (['amount' => 'Appropriate by Value', 'qty' => 'Appropriate by Quantity'] as $column => $method) {
+            $expense = 0.0;
+
+            foreach ($payload['ledger_entries'] ?? [] as $entry) {
+                if (($entry['extra']['addlalloctype'] ?? null) === $method && is_numeric($entry['amount_raw'] ?? null)) {
+                    // Tally writes a debit, which adds to the cost, as a negative amount.
+                    $expense -= (float) $entry['amount_raw'];
+                }
+            }
+
+            $total = array_sum(array_map(fn (array $line): float => abs((float) $line[$column]), $lines));
+
+            if ($expense == 0.0 || $total <= 0) {
+                continue;
+            }
+
+            foreach ($lines as $index => $line) {
+                $costs[$index] = ($costs[$index] ?? 0.0) + round($expense * abs((float) $line[$column]) / $total, 4);
+            }
+        }
+
+        return $costs;
     }
 
     /**

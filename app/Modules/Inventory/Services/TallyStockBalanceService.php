@@ -73,38 +73,125 @@ class TallyStockBalanceService
     }
 
     /**
-     * Average cost per unit: the opening value and every purchase, over the
-     * opening quantity and every quantity bought.
+     * What the stock in hand is worth, by each item's costing method in Tally:
+     * first-in first-out (what is left is the stock received last) or average
+     * cost. Items with nothing in hand, or no known cost, are left out.
+     *
+     * @param  Collection<string, array{closing: float}>  $balances  As balances() gives them for the same day
+     * @return array<string, float> by stock item name
+     */
+    public function stockValues(string $company, string $asOf, Collection $balances): array
+    {
+        $values = [];
+
+        foreach ($this->receipts($company, $asOf) as $item => $received) {
+            $onHand = (float) ($balances[$item]['closing'] ?? 0);
+
+            if ($onHand <= 0) {
+                continue;
+            }
+
+            $value = $received['fifo']
+                ? $this->valueOfLatest($received['layers'], $onHand)
+                : $onHand * ($this->averageCost($received['layers']) ?? 0.0);
+
+            if ($value > 0) {
+                $values[$item] = $value;
+            }
+        }
+
+        return $values;
+    }
+
+    /**
+     * Average cost per unit: the opening value and everything received, over
+     * the opening quantity and every quantity received.
      *
      * @return array<string, float> by stock item name
      */
     public function averageCosts(string $company, string $asOf): array
     {
-        $bought = TallyStockLine::query()
+        return array_filter(array_map(
+            fn (array $received): ?float => $this->averageCost($received['layers']),
+            $this->receipts($company, $asOf),
+        ));
+    }
+
+    /**
+     * Each item's opening stock, then what was bought or made, oldest first.
+     * The value of a purchase includes its customs, clearing and freight.
+     *
+     * @return array<string, array{fifo: bool, layers: list<array{qty: float, value: float}>}> by stock item name
+     */
+    private function receipts(string $company, string $asOf): array
+    {
+        $lines = TallyStockLine::query()
             ->where('company_name', $company)
-            ->where('base_type', 'Purchase')
+            ->whereIn('base_type', ['Purchase', 'Stock Journal'])
             ->where('qty', '>', 0)
             ->where('voucher_date', '<=', $asOf)
-            ->groupBy('stock_item')
+            ->orderBy('voucher_date')
+            ->orderBy('tally_voucher_id')
+            ->orderBy('id')
             ->toBase()
-            ->selectRaw('stock_item, sum(qty) as qty, sum(amount) as amount')
-            ->get()
-            ->keyBy('stock_item');
+            ->get(['stock_item', 'qty', 'amount', 'landed_cost'])
+            ->groupBy('stock_item');
 
-        $costs = [];
+        $receipts = [];
 
         foreach (TallyMaster::query()->where('company_name', $company)->where('entity', 'stock_item')->get(['name', 'payload']) as $item) {
-            $openingQty = max($this->number($item->payload['openingbalance'] ?? null), 0.0);
-            $openingValue = abs($this->number($item->payload['openingvalue'] ?? null));
-            $qty = $openingQty + (float) ($bought[$item->name]->qty ?? 0);
-            $value = $openingValue + (float) ($bought[$item->name]->amount ?? 0);
+            $openingQty = $this->number($item->payload['openingbalance'] ?? null);
+            $layers = $openingQty > 0
+                ? [['qty' => $openingQty, 'value' => abs($this->number($item->payload['openingvalue'] ?? null))]]
+                : [];
 
-            if ($qty > 0 && $value > 0) {
-                $costs[$item->name] = $value / $qty;
+            foreach ($lines->get($item->name, []) as $line) {
+                $layers[] = ['qty' => (float) $line->qty, 'value' => (float) $line->amount + (float) $line->landed_cost];
+            }
+
+            $receipts[$item->name] = [
+                'fifo' => str_starts_with((string) ($item->payload['costingmethod'] ?? ''), 'FIFO'),
+                'layers' => $layers,
+            ];
+        }
+
+        return $receipts;
+    }
+
+    /**
+     * @param  list<array{qty: float, value: float}>  $layers
+     */
+    private function averageCost(array $layers): ?float
+    {
+        $qty = array_sum(array_column($layers, 'qty'));
+        $value = array_sum(array_column($layers, 'value'));
+
+        return $qty > 0 && $value > 0 ? $value / $qty : null;
+    }
+
+    /**
+     * The value of the last $qty units received. Stock beyond everything
+     * received (returned or counted in) is taken at the oldest cost.
+     *
+     * @param  list<array{qty: float, value: float}>  $layers
+     */
+    private function valueOfLatest(array $layers, float $qty): float
+    {
+        $value = 0.0;
+        $unitCost = 0.0;
+
+        foreach (array_reverse($layers) as $layer) {
+            $unitCost = $layer['value'] / $layer['qty'];
+            $taken = min($qty, $layer['qty']);
+            $value += $taken * $unitCost;
+            $qty -= $taken;
+
+            if ($qty <= 0) {
+                return $value;
             }
         }
 
-        return $costs;
+        return $value + $qty * $unitCost;
     }
 
     /**

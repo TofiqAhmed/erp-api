@@ -11,7 +11,7 @@ class TallyStockLine extends Model
 
     protected $fillable = [
         'tally_voucher_id', 'company_name', 'voucher_date', 'voucher_type', 'base_type', 'stock_item',
-        'godown', 'qty', 'unit', 'rate', 'amount', 'is_physical_count',
+        'godown', 'qty', 'unit', 'rate', 'amount', 'landed_cost', 'is_physical_count',
     ];
 
     protected function casts(): array
@@ -21,6 +21,7 @@ class TallyStockLine extends Model
             'qty' => 'decimal:4',
             'rate' => 'decimal:4',
             'amount' => 'decimal:4',
+            'landed_cost' => 'decimal:4',
             'is_physical_count' => 'boolean',
         ];
     }

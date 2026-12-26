@@ -53,6 +53,24 @@ class InventoryReportTest extends TestCase
             collect($rice)->only(['status', 'on_hand', 'unit_cost_sar', 'stock_value_sar', 'sold_recently', 'days_left'])->all());
     }
 
+    public function test_a_fifo_item_is_valued_at_its_last_purchases_with_their_landed_cost(): void
+    {
+        $rice = TallyMaster::query()->where('name', self::RICE)->firstOrFail();
+        $rice->update(['payload' => [...$rice->payload, 'costingmethod' => 'FIFO Perpetual']]);
+
+        // 20 rice bags for 300 and 10 of sago for 100, with 80 of customs shared 60 / 20 by value.
+        $this->send([$this->voucher('pur-2', 'Credit Purchase', today()->subDay()->toDateString(), '400.00', [
+            [self::RICE, '20.00 Bag', true, '-300.00'],
+            [self::SAGO, '10.00 Bag', true, '-100.00'],
+        ], ['ledger_entries' => [2 => ['ledger_name' => 'Customs', 'amount_raw' => '-80.00', 'extra' => ['addlalloctype' => 'Appropriate by Value']]]])]);
+        $this->actingAsUserOf($this->ksa, 'reports.inventory');
+
+        $row = collect($this->getJson(self::URL)->assertOk()->json('products'))->firstWhere('product.part_no', '101003');
+
+        // 120 left: the last 20 at 360, 40 at 500, and 60 of the opening 100 at 9 each.
+        $this->assertEquals([120, 1400, 11.6667], [$row['on_hand'], $row['stock_value_sar'], $row['unit_cost_sar']]);
+    }
+
     public function test_filters_and_the_low_stock_level(): void
     {
         $this->actingAsUserOf(null, 'reports.inventory', 'inventory.view');
