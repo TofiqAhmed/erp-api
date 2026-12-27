@@ -112,6 +112,24 @@ class SalesCommissionTest extends TestCase
         $this->assertEquals([2150, 1869.57, 56.09, 56], [$row['recovery'], $row['without_vat'], $row['commission'], $row['payable']]);
     }
 
+    public function test_months_up_to_june_2026_are_paid_two_percent(): void
+    {
+        $this->send([
+            $this->entry('r-6', 'Cash Receipt', '2026-06-30', 'Bakala', '1150.00', 'Khadim Recovery'),
+            $this->entry('r-7', 'Cash Receipt', '2026-07-01', 'Bakala', '1150.00', 'Khadim Recovery'),
+        ]);
+        $this->actingAsUserOf($this->ksa, 'reports.recovery');
+
+        foreach (['2026-06' => [2, 20], '2026-07' => [3, 30]] as $month => [$percent, $commission]) {
+            $this->getJson("/api/v1/reports/recovery/commission?month=$month")->assertOk()
+                ->assertJsonPath('percent', $percent)
+                ->assertJsonPath('salesmen.0.without_vat', 1000)
+                ->assertJsonPath('salesmen.0.payable', $commission);
+        }
+
+        $this->getJson('/api/v1/reports/recovery/commission?month=2025-12')->assertOk()->assertJsonPath('percent', 2);
+    }
+
     public function test_it_is_kept_from_other_companies_and_needs_the_permission(): void
     {
         $this->actingAsUserOf($this->uae, 'reports.recovery');

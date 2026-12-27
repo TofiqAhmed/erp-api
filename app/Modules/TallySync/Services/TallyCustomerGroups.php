@@ -17,7 +17,7 @@ class TallyCustomerGroups
 
     private const DEBTORS_GROUP = 'Sundry Debtors';
 
-    private const RECOVERY_GROUP = 'Cash Recovery';
+    public const RECOVERY_GROUP = 'Cash Recovery';
 
     private const COUNTER_GROUP = 'Cash Customers';
 
@@ -44,10 +44,18 @@ class TallyCustomerGroups
 
         foreach ($this->ledgerGroups as $ledger => $group) {
             if ($group === self::RECOVERY_GROUP) {
-                $name = trim((string) preg_replace('/\s+recovery$/i', '', (string) $ledger));
+                $name = self::recoveryName((string) $ledger);
                 $this->salesmen[mb_strtolower($name)] = $name;
             }
         }
+    }
+
+    /**
+     * Whose recovery ledger it is: "Noman Recovery" is Noman's.
+     */
+    public static function recoveryName(string $ledger): string
+    {
+        return trim((string) preg_replace('/\s+recovery$/i', '', $ledger));
     }
 
     /**

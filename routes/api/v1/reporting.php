@@ -27,6 +27,8 @@ Route::middleware('org-auth')->group(function (): void {
     Route::get('dashboard/summary', [DashboardController::class, 'summary']);
     Route::get('dashboard/branch', BranchDashboardController::class);
     Route::get('dashboard/data-entry', DataEntryDashboardController::class);
+    Route::get('dashboard/sales', [SalesReportController::class, 'mine']);
+    Route::get('dashboard/sales/details', [SalesReportDetailController::class, 'mine']);
     Route::get('reports/orders', OrderReportController::class);
     Route::get('reports/inventory', InventoryReportController::class);
     Route::get('reports/inventory/details', InventoryReportDetailController::class);

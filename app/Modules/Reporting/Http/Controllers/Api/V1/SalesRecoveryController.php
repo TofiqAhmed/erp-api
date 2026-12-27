@@ -129,20 +129,22 @@ class SalesRecoveryController extends Controller
     }
 
     /**
-     * What each salesman brought in during the month, from anyone's customers.
+     * What each salesman brought in during the month, from anyone's customers,
+     * less discounts.
      *
      * @return Collection<string, array{cash: float, bank: float}>
      */
     private function collected(string $company, Carbon $month): Collection
     {
         $this->groups->load($company);
+        $received = fn (Collection $rows): float => round($rows->sum('credited') - $rows->sum('discount'), 2);
 
         return $this->receipts->receipts($company, $month, $month->copy()->endOfMonth())
             ->groupBy('salesman')
             ->filter(fn (Collection $receipts, string $name): bool => $this->groups->isSalesman($name))
             ->map(fn (Collection $receipts): array => [
-                'cash' => round($receipts->where('mode', 'cash')->sum('credited'), 2),
-                'bank' => round($receipts->where('mode', 'bank')->sum('credited'), 2),
+                'cash' => $received($receipts->where('mode', 'cash')),
+                'bank' => $received($receipts->where('mode', 'bank')),
             ]);
     }
 

@@ -38,7 +38,7 @@ class SalesCommissionController extends Controller
             'salesman' => ['nullable', 'array', 'max:100'],
             'salesman.*' => ['string', 'max:255'],
         ]);
-        $rates = config('sales_sheet.commission');
+        $rates = $this->rates($filters['month']);
         $company = $this->context->tallyCompany();
         $rows = $covers = collect();
 
@@ -66,6 +66,18 @@ class SalesCommissionController extends Controller
     }
 
     /**
+     * @param  string  $month  Y-m
+     * @return array{percent: float|int, vat_percent: float|int}
+     */
+    private function rates(string $month): array
+    {
+        $rates = config('sales_sheet.commission');
+        $earlier = collect($rates['percent_until'])->first(fn (float|int $percent, string $last): bool => $month <= $last);
+
+        return ['percent' => $earlier ?? $rates['percent'], 'vat_percent' => $rates['vat_percent']];
+    }
+
+    /**
      * The salesmen who sold or collected in the month.
      *
      * @param  Collection<int, SalesmanCover>  $covers
@@ -77,12 +89,14 @@ class SalesCommissionController extends Controller
         $this->groups->load($company);
 
         $sold = $this->sold($company, $month, $covers);
-        // A discount is no money received; the halalas rounded off are left in.
+        // As the accountant totals it from Tally: a bank receipt at all the
+        // customer was credited with, a cash one less its discount. The
+        // halalas rounded off either way do not count.
         $recovery = $this->receipts->receipts($company, $month, $month->copy()->endOfMonth())
             ->groupBy('salesman')
             ->filter(fn (Collection $receipts, string $name): bool => $this->groups->isSalesman($name))
             ->map(fn (Collection $receipts): float => round($receipts->sum(
-                fn (array $receipt): float => $receipt['credited'] - $receipt['discount'] + $receipt['rounded_off']
+                fn (array $receipt): float => $receipt['credited'] - ($receipt['mode'] === 'cash' ? $receipt['discount'] - $receipt['rounded_off'] : 0)
             ), 2));
 
         return $sold->keys()->merge($recovery->keys())->unique()

@@ -32,7 +32,7 @@ class BillsPayableReportController extends Controller
 
         $filters = $request->validate([
             'as_of' => ['nullable', 'date'],
-            'supplier' => ['nullable', 'array', 'max:100'],
+            'supplier' => ['nullable', 'array', 'max:200'],
             'supplier.*' => ['string', 'max:255'],
             'group' => ['nullable', 'in:local,overseas'],
             'currency' => ['nullable', 'in:SAR,USD,AED'],

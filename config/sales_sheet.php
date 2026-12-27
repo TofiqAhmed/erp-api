@@ -4,8 +4,14 @@ return [
     /*
      * The salesmen's commission: this percentage of the money each collected,
      * after taking out the VAT included in it: recovery x 100 / 115.
+     * 'percent_until' has the percentages of earlier months.
      */
-    'commission' => ['percent' => 3, 'vat_percent' => 15],
+    'commission' => [
+        'percent' => 3,
+        // By the last month (Y-m) it held for, earliest first.
+        'percent_until' => ['2026-06' => 2],
+        'vat_percent' => 15,
+    ],
 
     /*
      * The items of the salesmen's monthly quantity sheet, in its order: what

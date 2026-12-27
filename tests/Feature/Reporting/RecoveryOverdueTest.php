@@ -36,8 +36,9 @@ class RecoveryOverdueTest extends TestCase
         $this->send([
             $this->entry('b-1', '2026-09-03', '-1000.00', [['70533', 'New Ref', '-1000.00']]),
             $this->entry('b-2', '2026-10-05', '-6843.00', [['72148', 'New Ref', '-6843.00']]),
-            // 60 days old on the day is not past 60 yet.
+            // 60 days old on the day counts, 59 does not.
             $this->entry('b-3', '2026-10-23', '-500.00', [['73000', 'New Ref', '-500.00']]),
+            $this->entry('b-5', '2026-10-24', '-40.00', [['73001', 'New Ref', '-40.00']]),
             $this->entry('r-1', '2026-11-01', '170.00', [['70533', 'Agst Ref', '170.00']]),
             $this->entry('r-2', '2026-12-23', '830.00', [['70533', 'Agst Ref', '830.00']]),
             $this->entry('b-4', '2026-12-01', '-90.00', [['80000', 'New Ref', '-90.00']], 'Fresh'),
@@ -48,11 +49,11 @@ class RecoveryOverdueTest extends TestCase
             ->assertJsonCount(1, 'customers')
             ->assertJsonPath('customers.0.customer', 'Bakala')
             ->assertJsonPath('customers.0.salesman', 'Khadim')
-            ->assertJsonPath('customers.0.amount', 7673)
+            ->assertJsonPath('customers.0.amount', 8173)
             ->assertJsonPath('customers.0.days', 110)
             ->assertJsonPath('customers.0.or_more', false)
-            ->assertJsonPath('customers.0.outstanding', 8173)
-            ->assertJsonPath('customers.0.bills.*.reference', ['70533', '72148', '73000']);
+            ->assertJsonPath('customers.0.outstanding', 8213)
+            ->assertJsonPath('customers.0.bills.*.reference', ['70533', '72148', '73000', '73001']);
         $this->assertSame(['Khadim', 'Noman'], $response->json('salesman_options'));
 
         $this->getJson(self::URL.'&salesman[]=Noman')->assertOk()->assertJsonCount(0, 'customers');

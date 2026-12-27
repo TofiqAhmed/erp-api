@@ -5,6 +5,7 @@ namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Modules\Inventory\Services\TallyProductLookup;
 use App\Modules\Procurement\Models\Product;
+use App\Modules\Reporting\Services\OwnSales;
 use App\Modules\Reporting\Services\SalesReportBills;
 use App\Modules\TallySync\Models\TallySale;
 use App\Modules\TallySync\Models\TallyStockLine;
@@ -36,12 +37,32 @@ class SalesReportDetailController extends Controller
         private readonly TallyCompanyContext $context,
         private readonly SalesReportBills $bills,
         private readonly TallyProductLookup $products,
+        private readonly OwnSales $ownSales,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
     {
         abort_unless($request->user()->can('reports.sales'), 403);
 
+        return $this->details($request);
+    }
+
+    /**
+     * The same of the signed-in salesman's own sales, whoever the request names.
+     */
+    public function mine(Request $request): JsonResponse
+    {
+        $salesmen = $this->ownSales->salesmen($request->user());
+        abort_if($salesmen === [], 403);
+
+        return $this->details($request, $salesmen);
+    }
+
+    /**
+     * @param  non-empty-list<string>|null  $salesmen  Only these salesmen's bills (null = as the request asks).
+     */
+    private function details(Request $request, ?array $salesmen = null): JsonResponse
+    {
         $filters = $request->validate([
             'view' => ['required', 'string', 'in:bills,customers,products'],
             'from' => ['required', 'date'],
@@ -55,6 +76,10 @@ class SalesReportDetailController extends Controller
             'sort' => ['nullable', 'string', 'in:'.implode(',', array_keys(self::BILL_SORTS))],
             'direction' => ['nullable', 'string', 'in:asc,desc'],
         ]);
+
+        if ($salesmen !== null) {
+            $filters['salesman'] = $salesmen;
+        }
 
         $company = $this->context->tallyCompany();
 

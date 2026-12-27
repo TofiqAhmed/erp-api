@@ -19,5 +19,7 @@ return [
         'Employees' => 'loan',
         'Employees EOSB' => 'end_of_service',
         'Employees Payables' => 'payable',
+        // "<name> Recovery": says whose sales the employee sees on their dashboard.
+        'Cash Recovery' => 'salesman',
     ],
 ];

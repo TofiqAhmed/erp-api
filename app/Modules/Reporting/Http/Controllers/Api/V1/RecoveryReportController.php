@@ -27,7 +27,7 @@ class RecoveryReportController extends Controller
 
     /** What the receipts can be sorted by, with the row's value to sort on. */
     private const RECEIPT_SORTS = [
-        'date' => 'date', 'voucher' => 'voucher_number', 'receipt' => 'receipt_no', 'customer' => 'customer',
+        'date' => 'date', 'voucher' => 'voucher_number', 'receipt' => 'receipt_no', 'account' => 'account_no', 'customer' => 'customer',
         'salesman' => 'salesman', 'mode' => 'mode', 'amount' => 'amount',
     ];
 
@@ -84,8 +84,9 @@ class RecoveryReportController extends Controller
         $accounts = $this->groups->accountNumbers($company);
         $current = $this->filtered($allCurrent, $filters, $accounts);
         $previous = $this->filtered($allPrevious, $filters, $accounts);
+        $rows = $this->receiptRows($current)->map(fn (array $row): array => ['account_no' => $accounts[$row['customer']] ?? null, ...$row]);
         // Sorted here, as only the first MAX_RECEIPTS are sent.
-        $receipts = $this->sorted($this->receiptRows($current), self::RECEIPT_SORTS[$filters['receipt_sort'] ?? 'date'], $filters['direction'] ?? 'desc');
+        $receipts = $this->sorted($rows, self::RECEIPT_SORTS[$filters['receipt_sort'] ?? 'date'], $filters['direction'] ?? 'desc');
 
         return response()->json([
             'period' => [
