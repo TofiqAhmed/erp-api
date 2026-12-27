@@ -13,7 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 
 /**
- * Customers with bills older than so many days, for a salesman to go and
+ * Customers with bills of so many days or more, for a salesman to go and
  * collect: what is due on those bills and how old the oldest is.
  */
 class RecoveryOverdueController extends Controller
@@ -62,7 +62,7 @@ class RecoveryOverdueController extends Controller
             'customers' => $rows
                 ->map(function (array $row) use ($accounts, $open, $over): ?array {
                     $bills = collect($open[$row['customer']] ?? []);
-                    $old = $bills->where('days', '>', $over);
+                    $old = $bills->where('days', '>=', $over);
 
                     return $old->isEmpty() ? null : [
                         'customer' => $row['customer'],

@@ -16,8 +16,8 @@ use Illuminate\Support\Str;
 
 /**
  * How many of each item every salesman's customers bought in a period, less
- * what they returned: the items of the salesmen's monthly sheet first, in its
- * order and whether sold or not, then whatever else was sold.
+ * what they returned: every item Tally has, sold or not. Those of the salesmen's
+ * monthly sheet come first, in its order, then the others by name.
  */
 class SalesItemQuantityController extends Controller
 {
@@ -62,15 +62,21 @@ class SalesItemQuantityController extends Controller
         $sold = $rows->groupBy('stock_item');
 
         // Earlier names first, so that a name an item has now wins.
+        $stock = TallyMaster::query()
+            ->where('company_name', $company)
+            ->where('entity', 'stock_item')
+            ->get(['name', 'deleted_in_tally']);
         $names = collect($this->itemNames->current($company))
             ->mapWithKeys(fn (string $now, string $old): array => [$this->key($old) => $now])
-            ->merge(TallyMaster::query()
-                ->where('company_name', $company)
-                ->where('entity', 'stock_item')
-                ->pluck('name')
-                ->mapWithKeys(fn (string $name): array => [$this->key($name) => $name]));
+            ->merge($stock->pluck('name')->mapWithKeys(fn (string $name): array => [$this->key($name) => $name]));
         $sheet = collect(config('sales_sheet.items'))->map(fn (string $item): ?string => $names[$this->key($item)] ?? null);
         $listed = $sheet->filter();
+        // Sold items by the name on their bills, as one deleted in Tally since still has them.
+        $others = $sold->keys()
+            ->merge($stock->where('deleted_in_tally', false)->pluck('name'))
+            ->unique()
+            ->diff($listed)
+            ->sort(SORT_NATURAL | SORT_FLAG_CASE);
 
         return response()->json([
             'salesmen' => $rows->pluck('salesman')
@@ -82,9 +88,8 @@ class SalesItemQuantityController extends Controller
             'items' => $listed
                 ->map(fn (string $item, string $label): array => $this->item($item, $label, $sold->get($item, collect())))
                 ->values()
-                ->concat($sold->except($listed->values()->all())
-                    ->sortKeys(SORT_NATURAL | SORT_FLAG_CASE)
-                    ->map(fn (Collection $rows, string $item): array => $this->item($item, null, $rows))
+                ->concat($others
+                    ->map(fn (string $item): array => $this->item($item, null, $sold->get($item, collect())))
                     ->values()),
             // Said on the page, so that a missing item is not taken for one not sold.
             'not_in_tally' => $sheet->filter(fn (?string $item): bool => $item === null)->keys(),

@@ -16,6 +16,8 @@ class TallyLedgerPostingWriter
 {
     private const DECIMAL = '/^-?\d+(\.\d+)?$/';
 
+    public function __construct(private readonly TallyLedgerNames $ledgerNames) {}
+
     /**
      * Replace the postings of these vouchers with what their payload holds now.
      *
@@ -30,13 +32,15 @@ class TallyLedgerPostingWriter
         TallyLedgerPosting::query()->whereIn('tally_voucher_id', $vouchers->modelKeys())->delete();
 
         $rows = [];
+        $presentNames = $vouchers->pluck('company_name')->unique()
+            ->mapWithKeys(fn (string $company): array => [$company => $this->ledgerNames->current($company)]);
 
         foreach ($vouchers as $voucher) {
             foreach ($this->postingsOf($voucher->payload ?? []) as [$ledgerName, $amount]) {
                 $rows[] = [
                     'tally_voucher_id' => $voucher->id,
                     'company_name' => $voucher->company_name,
-                    'ledger_name' => $ledgerName,
+                    'ledger_name' => $presentNames[$voucher->company_name][$ledgerName] ?? $ledgerName,
                     'amount_raw' => $amount,
                     'amount' => $amount,
                 ];

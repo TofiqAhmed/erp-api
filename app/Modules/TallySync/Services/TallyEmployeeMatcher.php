@@ -179,13 +179,14 @@ class TallyEmployeeMatcher
 
     /**
      * The name of the person a ledger or employee is: no "End of Service -"
-     * in front, no "(Loan A/c)" behind, no Mr./Mrs., single spaces, upper case.
+     * in front, no "(Loan A/c)" or "Recovery" behind, no Mr./Mrs., single spaces, upper case.
      */
     public function personKey(string $name): string
     {
         $name = html_entity_decode($name, ENT_QUOTES | ENT_HTML5);
         $name = (string) preg_replace('/^\s*end\s+of\s+service\s*-\s*/i', '', $name);
         $name = (string) preg_replace('/\s*\([^)]*\)\s*$/', '', $name);
+        $name = (string) preg_replace('/\s+recovery\s*$/i', '', $name);
         $name = (string) preg_replace('/^\s*(?:mrs|mr|ms|miss|dr|eng)(?:\.\s*|\s+)/i', '', $name);
 
         return mb_strtoupper(trim((string) preg_replace('/\s+/', ' ', $name)));

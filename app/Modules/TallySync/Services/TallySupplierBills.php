@@ -29,7 +29,10 @@ class TallySupplierBills
      */
     private const RATE_TOLERANCE = 0.05;
 
-    public function __construct(private readonly TallyVoucherTypes $voucherTypes) {}
+    public function __construct(
+        private readonly TallyVoucherTypes $voucherTypes,
+        private readonly TallyLedgerNames $ledgerNames,
+    ) {}
 
     /**
      * @return Collection<int, array<string, mixed>>
@@ -69,6 +72,7 @@ class TallySupplierBills
     {
         /** @var array<string, array<string, array<string, mixed>>> $bills by ledger, then by reference */
         $bills = [];
+        $presentNames = $this->ledgerNames->current($company);
 
         foreach ($ledgers as $key => $ledger) {
             $bills[$key] = $this->openingBills($ledger);
@@ -84,7 +88,7 @@ class TallySupplierBills
                 ->get(['id', 'voucher_type', 'voucher_number', 'voucher_date', 'payload']);
 
             foreach ($vouchers as $voucher) {
-                $this->addVoucher($voucher, $ledgers, $bills);
+                $this->addVoucher($voucher, $ledgers, $presentNames, $bills);
             }
         }
 
@@ -143,9 +147,10 @@ class TallySupplierBills
 
     /**
      * @param  Collection<string, TallyMaster>  $ledgers
+     * @param  array<string, string>  $presentNames  Of ledgers renamed since, by the earlier name
      * @param  array<string, array<string, array<string, mixed>>>  $bills
      */
-    private function addVoucher(TallyVoucher $voucher, Collection $ledgers, array &$bills): void
+    private function addVoucher(TallyVoucher $voucher, Collection $ledgers, array $presentNames, array &$bills): void
     {
         $payload = $voucher->payload ?? [];
 
@@ -156,7 +161,8 @@ class TallySupplierBills
         $billForeign = $this->foreignTotal($payload['details']['udf:vchfcamount'] ?? null);
 
         foreach ($payload['ledger_entries'] ?? [] as $entry) {
-            $key = $this->key($entry['ledger_name'] ?? '');
+            $name = trim((string) ($entry['ledger_name'] ?? ''));
+            $key = $this->key($presentNames[$name] ?? $name);
 
             if (! $ledgers->has($key)) {
                 continue;

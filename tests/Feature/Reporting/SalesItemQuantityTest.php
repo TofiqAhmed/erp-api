@@ -51,7 +51,20 @@ class SalesItemQuantityTest extends TestCase
         $this->assertEquals([32, 0, 2], $response->json('items.*.total'));
     }
 
-    public function test_one_salesman_keeps_the_whole_sheet_even_with_nothing_sold(): void
+    public function test_every_item_of_tally_is_there_sold_or_not_but_for_those_deleted_unsold(): void
+    {
+        foreach (['ALMOND', 'OLD ITEM'] as $name) {
+            $this->master('stock_item', $name, 'Rice');
+        }
+        TallyMaster::query()->whereIn('name', ['OLD ITEM', self::RICE])->update(['deleted_in_tally' => true]);
+        $this->actingAsUserOf($this->ksa, 'reports.sales');
+
+        $items = collect($this->getJson(self::URL)->assertOk()->json('items'))->pluck('total', 'stock_item');
+        $this->assertEqualsCanonicalizing([self::SAGO, 'SAAG 400gm', 'ALMOND', self::RICE], $items->keys()->all());
+        $this->assertEquals([0, 2], [$items['ALMOND'], $items[self::RICE]]);
+    }
+
+    public function test_one_salesman_keeps_every_item_even_with_nothing_sold(): void
     {
         $this->actingAsUserOf($this->ksa, 'reports.sales');
 
@@ -60,7 +73,7 @@ class SalesItemQuantityTest extends TestCase
 
         $this->getJson('/api/v1/reports/sales/item-quantities?from=2026-01-01&to=2026-01-31&salesman[]=Zakir')->assertOk()
             ->assertJsonPath('salesmen.*.name', ['Zakir'])
-            ->assertJsonCount(2, 'items');
+            ->assertJsonCount(3, 'items');
     }
 
     public function test_an_item_renamed_in_tally_stays_on_the_sheet(): void

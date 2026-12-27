@@ -3,7 +3,9 @@
 namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Modules\Inventory\Services\TallyProductLookup;
+use App\Modules\Reporting\Services\OwnSales;
 use App\Modules\Reporting\Services\SalesReportBills;
 use App\Modules\TallySync\Models\TallySale;
 use App\Modules\TallySync\Models\TallyStockLine;
@@ -35,11 +37,18 @@ class SalesReportController extends Controller
 
     private const FILTERS = ['returns'];
 
+    private const PERIOD_RULES = [
+        'days' => ['nullable', 'integer', 'min:1', 'max:366'],
+        'from' => ['nullable', 'date'],
+        'to' => ['nullable', 'date', 'after_or_equal:from'],
+    ];
+
     public function __construct(
         private readonly TallyCompanyContext $context,
         private readonly TallyProductLookup $products,
         private readonly TallyCustomerGroups $groups,
         private readonly SalesReportBills $bills,
+        private readonly OwnSales $ownSales,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -47,19 +56,53 @@ class SalesReportController extends Controller
         abort_unless($request->user()->can('reports.sales'), 403);
 
         $filters = $request->validate([
-            'days' => ['nullable', 'integer', 'min:1', 'max:366'],
-            'from' => ['nullable', 'date'],
-            'to' => ['nullable', 'date', 'after_or_equal:from'],
+            ...self::PERIOD_RULES,
             'filter' => ['nullable', 'string', 'in:'.implode(',', self::FILTERS)],
             'summary_only' => ['nullable', 'boolean'],
             ...SalesReportBills::RULES,
         ]);
 
+        return response()->json($this->report($request->user(), $filters));
+    }
+
+    /**
+     * The signed-in salesman's own sales and returns, for their dashboard. It
+     * needs no permission: whose bills count comes from the Tally ledger their
+     * employee record is linked to, never from the request.
+     */
+    public function mine(Request $request): JsonResponse
+    {
+        $period = $request->validate(self::PERIOD_RULES);
+        $salesmen = $this->ownSales->salesmen($request->user());
+
+        // Without a salesman nothing would narrow the bills.
+        $report = $salesmen === []
+            ? $this->empty()
+            : $this->report($request->user(), [...$period, 'salesman' => $salesmen, 'summary_only' => true]);
+        $dates = $report['period'];
+
+        return response()->json([
+            'salesmen' => $salesmen,
+            'period' => $dates,
+            'summary' => $report['summary'],
+            'daily' => $report['daily'],
+            'voucher_types' => $dates === null ? [] : $this->bills
+                ->query((string) $this->context->tallyCompany(), $dates['from'], $dates['to'], ['salesman' => $salesmen])
+                ->toBase()->distinct()->orderBy('voucher_type')->pluck('voucher_type'),
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    private function report(User $user, array $filters): array
+    {
         $company = $this->context->tallyCompany();
 
         // Users of another company, and every user before Tally first reports, see nothing.
-        if ($company === null || ! $this->context->canSee($request->user())) {
-            return response()->json($this->empty());
+        if ($company === null || ! $this->context->canSee($user)) {
+            return $this->empty();
         }
 
         $to = isset($filters['to']) ? Carbon::parse($filters['to']) : today();
@@ -100,14 +143,14 @@ class SalesReportController extends Controller
         ];
 
         if ($filters['summary_only'] ?? false) {
-            return response()->json([...$this->empty(), 'period' => $period, 'summary' => $summary, 'daily' => $daily->values()]);
+            return [...$this->empty(), 'period' => $period, 'summary' => $summary, 'daily' => $daily->values()];
         }
 
         $products = $this->productRows($company, $from, $to, $this->bills->isNarrowed($filters) ? $bills($from, $to) : null);
         $summary['products_sold'] = $products->where('qty', '>', 0)->count();
         $summary['products_returned'] = $products->where('returned_qty', '>', 0)->count();
 
-        return response()->json([
+        return [
             'period' => $period,
             'summary' => $summary,
             'daily' => $daily->values(),
@@ -118,7 +161,7 @@ class SalesReportController extends Controller
                 ? $products->where('returned_qty', '>', 0)->values()->take(self::MAX_ROWS)
                 : $products->take(self::MAX_ROWS),
             'options' => $this->options($bills($from, $to, all: true)),
-        ]);
+        ];
     }
 
     /**

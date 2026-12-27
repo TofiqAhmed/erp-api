@@ -90,6 +90,28 @@ class RecoveryReportTest extends TestCase
             ->assertJsonPath('receipts_total', 6);
     }
 
+    public function test_a_debit_discount_is_taken_off_and_a_credit_one_added(): void
+    {
+        $this->master('ledger', 'Round Off', 'Indirect Expenses');
+        $this->send([
+            $this->receipt('bank-1', 'Bank Receipt', '2026-04-12', [['Bagala One', '80.00'], ['Discount', '-7.00'], ['AL RAJHI BANK', '-73.00']], 'NOMAN RECOVERY'),
+            $this->receipt('bank-2', 'Bank Receipt', '2026-04-12', [['Bagala One', '50.00'], ['Discount', '1.00'], ['AL RAJHI BANK', '-51.00']], 'NOMAN RECOVERY'),
+            $this->receipt('bank-3', 'Bank Receipt', '2026-04-12', [['Bagala One', '20.00'], ['Round Off', '0.25'], ['AL RAJHI BANK', '-20.25']], 'NOMAN RECOVERY'),
+            $this->receipt('bank-4', 'Bank Receipt', '2026-04-12', [['Bagala One', '30.50'], ['Round Off', '-0.50'], ['AL RAJHI BANK', '-30.00']], 'NOMAN RECOVERY'),
+        ]);
+        $this->actingAsUserOf(null, 'reports.recovery');
+
+        // What reached the bank: 73 + 51 + 20.25 + 30.
+        $this->getJson('/api/v1/reports/recovery?from=2026-04-12&to=2026-04-12')->assertOk()
+            ->assertJsonPath('summary.bank', 174.25)
+            ->assertJsonPath('summary.discount', 6.25)
+            ->assertJsonPath('salesmen.0.recovered', 174.25)
+            ->assertJsonCount(4, 'discounts');
+        $this->getJson('/api/v1/reports/recovery/sales?month=2026-04')->assertOk()->assertJsonPath('salesmen.0.collected', ['cash' => 0, 'bank' => 174.25]);
+        // The commission takes bank receipts as credited to the customers.
+        $this->getJson('/api/v1/reports/recovery/commission?month=2026-04')->assertOk()->assertJsonPath('salesmen.0.recovery', 180.5);
+    }
+
     public function test_choosing_a_salesman_narrows_the_whole_report_but_not_the_choices(): void
     {
         $this->actingAsUserOf(null, 'reports.recovery', 'sales.view');
@@ -154,6 +176,8 @@ class RecoveryReportTest extends TestCase
         $this->assertNull($accounts['Walk-in']);
         $this->assertSame('1105533', $accounts['Rodina Rabigh']);
 
+        $this->getJson(self::URL.'&receipt_sort=account&direction=desc')->assertOk()
+            ->assertJsonPath('receipts.*.account_no', ['1105533', '1105381', '1105381', null, null, null]);
         $this->getJson(self::URL.'&search=1105381')->assertOk()->assertJsonCount(2, 'receipts')->assertJsonPath('receipts.0.customer', 'Bagala One');
         $this->getJson(str_replace('recovery?', 'recovery/outstanding?', self::URL).'&search=1105381')->assertOk()
             ->assertJsonCount(1, 'customers')->assertJsonPath('customers.0.account_no', '1105381');

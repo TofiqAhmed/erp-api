@@ -15,6 +15,7 @@ class TallySyncIngestService
         private readonly TallyLedgerPostingWriter $postings,
         private readonly TallyStockAndSalesWriter $stockAndSales,
         private readonly TallyStockItemNames $itemNames,
+        private readonly TallyLedgerNames $ledgerNames,
     ) {}
 
     /**
@@ -55,6 +56,9 @@ class TallySyncIngestService
      */
     public function ingestVouchers(string $batchUuid, string $companyName, array $records): array
     {
+        // One sent again, or late, may still have a ledger's earlier name.
+        $ledgers = $this->ledgerNames->current($companyName);
+
         return $this->ingest(
             $batchUuid, $companyName, 'voucher', $records,
             TallySyncState::STREAM_VOUCHERS, TallyVoucher::class,
@@ -65,7 +69,7 @@ class TallySyncIngestService
                 'voucher_type' => $record['voucher_type'],
                 'voucher_number' => $record['voucher_number'] ?? null,
                 'voucher_date' => $record['voucher_date'],
-                'party_ledger' => $record['party_ledger'] ?? null,
+                'party_ledger' => $ledgers[$record['party_ledger'] ?? ''] ?? $record['party_ledger'] ?? null,
                 'amount_raw' => $record['amount_raw'] ?? null,
                 'amount' => $record['amount_raw'] ?? null,
                 'is_cancelled' => (bool) ($record['is_cancelled'] ?? false),
@@ -137,9 +141,14 @@ class TallySyncIngestService
                 }
 
                 if ($rows !== []) {
-                    $renamed = $entity === 'stock_item' ? $this->itemNames->renamed($companyName, $rows) : [];
+                    $names = match ($entity) {
+                        'stock_item' => $this->itemNames,
+                        'ledger' => $this->ledgerNames,
+                        default => null,
+                    };
+                    $renamed = $names?->renamed($companyName, $rows) ?? [];
                     $model::query()->upsert($rows, ['guid'], $updateColumns);
-                    $this->itemNames->move($companyName, $renamed);
+                    $names?->move($companyName, $renamed);
 
                     if ($afterWrite !== null) {
                         $afterWrite(array_column($rows, 'guid'));
