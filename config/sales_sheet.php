@@ -10,6 +10,8 @@ return [
         'percent' => 3,
         // By the last month (Y-m) it held for, earliest first.
         'percent_until' => ['2026-06' => 2],
+        // What the salesmen are paid, and see on their own dashboard.
+        'salesman_percent' => 1,
         'vat_percent' => 15,
     ],
 
