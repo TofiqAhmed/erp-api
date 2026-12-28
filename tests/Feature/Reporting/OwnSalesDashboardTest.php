@@ -99,6 +99,64 @@ class OwnSalesDashboardTest extends TestCase
         $this->getJson(self::DETAILS.'&view=bills')->assertOk()->assertJsonCount(0, 'rows');
     }
 
+    public function test_a_salesman_sees_the_balances_of_their_own_customers(): void
+    {
+        $this->travelTo('2026-12-31');
+        $this->actingAsEmployee('Noman Recovery');
+
+        $response = $this->getJson('/api/v1/dashboard/sales/balances')->assertOk()
+            ->assertJsonPath('customers.*.customer', ['Corner Shop'])
+            ->assertJsonPath('over', 60);
+        $this->assertEquals([870, 0], [$response->json('due'), $response->json('overdue')]);
+
+        // The return comes off the oldest bill, which is 60 days old by now.
+        $this->travelTo('2027-01-01');
+        $response = $this->getJson('/api/v1/dashboard/sales/balances')->assertOk();
+        $this->assertEquals([870, 800, 60], [$response->json('due'), $response->json('overdue'), $response->json('customers.0.days')]);
+    }
+
+    public function test_a_salesman_sees_their_months_with_the_commission_they_are_paid(): void
+    {
+        $this->travelTo('2026-12-31');
+        $this->master('voucher_type', 'Cash Receipt', 'Receipt');
+        $this->send([
+            $this->receipt('r-1', '2026-11-20', 'Corner Shop', '1150.00', 'Noman Recovery'),
+            // From another's customer, and another's receipt from his own.
+            $this->receipt('r-2', '2026-12-05', 'Bakala', '2300.00', 'Noman Recovery'),
+            $this->receipt('r-3', '2026-12-06', 'Corner Shop', '9.00', 'Khadim Recovery'),
+        ]);
+        $this->actingAsEmployee('Noman Recovery');
+
+        $response = $this->getJson('/api/v1/dashboard/sales/months')->assertOk()
+            ->assertJsonPath('percent', 1)
+            ->assertJsonPath('years', [2026])
+            ->assertJsonPath('receipts.*.voucher_number', ['R-2', 'R-1'])
+            ->assertJsonPath('receipts.*.lines.*.customer', ['Bakala', 'Corner Shop']);
+        $this->assertEquals([
+            ['month' => '2026-11', 'sales' => 800, 'recovery' => 1150, 'without_vat' => 1000, 'commission' => 10],
+            ['month' => '2026-12', 'sales' => 70, 'recovery' => 2300, 'without_vat' => 2000, 'commission' => 20],
+        ], $response->json('months'));
+
+        $this->getJson('/api/v1/dashboard/sales/months?year=2025')->assertOk()->assertJsonCount(0, 'months');
+        $this->getJson('/api/v1/reports/recovery/commission?month=2026-11')->assertForbidden();
+    }
+
+    public function test_nobody_else_sees_an_account(): void
+    {
+        $seesNothing = function (): void {
+            $this->getJson('/api/v1/dashboard/sales/balances')->assertOk()->assertJsonCount(0, 'customers')->assertJsonPath('due', 0);
+            $this->getJson('/api/v1/dashboard/sales/months')->assertOk()->assertJsonCount(0, 'months')->assertJsonCount(0, 'receipts');
+        };
+
+        foreach ([null, 'Office Recovery', 'Corner Shop'] as $ledger) {
+            $this->actingAsEmployee($ledger);
+            $seesNothing();
+        }
+
+        $this->actingAsEmployee('Noman Recovery', $this->uae);
+        $seesNothing();
+    }
+
     public function test_hr_can_link_a_recovery_ledger_and_it_is_only_suggested_by_name(): void
     {
         $employee = $this->employee(null, $this->ksa);
@@ -140,6 +198,20 @@ class OwnSalesDashboardTest extends TestCase
             'branch_id' => $branch->id, 'user_id' => $user?->id, 'employee_code' => fake()->unique()->numerify('E-#####'),
             'name' => 'NOMAN ALI MUHAMMAD', 'is_saudi' => false, 'joining_date' => '2020-01-01', 'status' => 'active',
         ]);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function receipt(string $guid, string $date, string $customer, string $amount, string $ledger): array
+    {
+        return [
+            ...$this->voucher($guid, 'Cash Receipt', $date, $amount, [], ['ledger_entries' => [
+                ['ledger_name' => $customer, 'amount_raw' => $amount],
+                ['ledger_name' => $ledger, 'amount_raw' => "-$amount"],
+            ]]),
+            'party_ledger' => $customer,
+        ];
     }
 
     /**

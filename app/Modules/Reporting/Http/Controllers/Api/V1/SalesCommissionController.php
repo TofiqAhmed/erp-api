@@ -3,6 +3,7 @@
 namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Reporting\Services\CommissionBasis;
 use App\Modules\TallySync\Models\SalesmanCover;
 use App\Modules\TallySync\Services\TallyCompanyContext;
 use App\Modules\TallySync\Services\TallyCustomerGroups;
@@ -89,20 +90,15 @@ class SalesCommissionController extends Controller
         $this->groups->load($company);
 
         $sold = $this->sold($company, $month, $covers);
-        // As the accountant totals it from Tally: a bank receipt at all the
-        // customer was credited with, a cash one less its discount. The
-        // halalas rounded off either way do not count.
         $recovery = $this->receipts->receipts($company, $month, $month->copy()->endOfMonth())
             ->groupBy('salesman')
             ->filter(fn (Collection $receipts, string $name): bool => $this->groups->isSalesman($name))
-            ->map(fn (Collection $receipts): float => round($receipts->sum(
-                fn (array $receipt): float => $receipt['credited'] - ($receipt['mode'] === 'cash' ? $receipt['discount'] - $receipt['rounded_off'] : 0)
-            ), 2));
+            ->map(fn (Collection $receipts): float => round($receipts->sum(CommissionBasis::collected(...)), 2));
 
         return $sold->keys()->merge($recovery->keys())->unique()
             ->map(function (string $name) use ($sold, $recovery, $rates): array {
                 $collected = $recovery[$name] ?? 0.0;
-                $withoutVat = $collected * 100 / (100 + $rates['vat_percent']);
+                $withoutVat = CommissionBasis::withoutVat($collected);
                 $commission = $withoutVat * $rates['percent'] / 100;
 
                 return [
