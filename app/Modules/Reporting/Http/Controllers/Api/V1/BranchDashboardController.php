@@ -3,11 +3,14 @@
 namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\User;
 use App\Modules\Inventory\Models\Sale;
 use App\Modules\Inventory\Models\SaleImport;
 use App\Modules\Inventory\Models\StockBatch;
 use App\Modules\Inventory\Models\Warehouse;
 use App\Modules\Procurement\Models\Product;
+use App\Modules\TallySync\Models\TallySale;
+use App\Modules\TallySync\Services\TallyCompanyContext;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -17,10 +20,14 @@ class BranchDashboardController extends Controller
 {
     private const SALES_WINDOW_DAYS = 30;
 
+    private const SALES_DAYS = 14;
+
     private const MAX_ROWS = 2000;
 
+    public function __construct(private readonly TallyCompanyContext $context) {}
+
     /**
-     * Stock health and daily sales for the user's own branch.
+     * Stock health for the user's own branch, and the daily sales from Tally.
      */
     public function __invoke(Request $request): JsonResponse
     {
@@ -41,7 +48,7 @@ class BranchDashboardController extends Controller
                 'out' => $low->filter(fn (float $qty) => $qty <= 0)->count(),
             ],
             'low_stock' => $this->describe($branchId, $low),
-            'daily_sales' => $this->dailySales($branchId),
+            'daily_sales' => $this->dailySales($request->user()),
             'product_origins' => $this->productOrigins(),
         ]);
     }
@@ -127,24 +134,37 @@ class BranchDashboardController extends Controller
     }
 
     /**
-     * Totals of the last 14 uploaded sale days, oldest first.
+     * Net sales (invoices less returns, VAT included, as in the Sales report)
+     * of the last days that have a bill in Tally, oldest first. Null for those
+     * who may not see sales figures.
      *
-     * @return array<int, array{date: string, value: float, gross_profit: float}>
+     * @return array<int, array{date: string, value: float}>|null
      */
-    private function dailySales(int $branchId): array
+    private function dailySales(User $user): ?array
     {
-        return SaleImport::query()
-            ->where('branch_id', $branchId)
-            ->withSum('sales as value_sum', 'value')
-            ->withSum('sales as gross_profit_sum', 'gross_profit')
-            ->orderByDesc('sale_date')
-            ->limit(14)
+        if (! $user->can('reports.sales')) {
+            return null;
+        }
+
+        $company = $this->context->tallyCompany();
+
+        if ($company === null || ! $this->context->canSee($user)) {
+            return [];
+        }
+
+        return TallySale::query()
+            ->where('company_name', $company)
+            ->whereDate('voucher_date', '<=', today())
+            ->toBase()
+            ->selectRaw('voucher_date, sum(case when kind = ? then -amount else amount end) as net', [TallySale::KIND_RETURN])
+            ->groupBy('voucher_date')
+            ->orderByDesc('voucher_date')
+            ->limit(self::SALES_DAYS)
             ->get()
             ->reverse()
-            ->map(fn (SaleImport $import) => [
-                'date' => $import->sale_date->format('Y-m-d'),
-                'value' => round((float) $import->getAttribute('value_sum'), 2),
-                'gross_profit' => round((float) $import->getAttribute('gross_profit_sum'), 2),
+            ->map(fn (object $row): array => [
+                'date' => Carbon::parse($row->voucher_date)->toDateString(),
+                'value' => round((float) $row->net, 2),
             ])
             ->values()
             ->all();

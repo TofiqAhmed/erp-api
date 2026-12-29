@@ -21,7 +21,7 @@ class BranchDashboardTest extends TestCase
 {
     use RefreshDatabase;
 
-    public function test_it_lists_the_branches_low_stock_most_urgent_first_with_daily_sales(): void
+    public function test_it_lists_the_branches_low_stock_most_urgent_first(): void
     {
         $region = Region::create(['code' => 'MEA', 'name' => 'Middle East']);
         $country = Country::create(['iso2' => 'SA', 'iso3' => 'SAU', 'name' => 'Saudi Arabia', 'region_id' => $region->id]);
@@ -53,7 +53,8 @@ class BranchDashboardTest extends TestCase
             ->assertJsonPath('low_stock.0.name', 'Selling low')
             ->assertJsonPath('low_stock.0.days_left', 2)
             ->assertJsonPath('low_stock.1.name', 'Out')
-            ->assertJsonPath('daily_sales.0.value', 100)
+            // Sales figures need their own permission.
+            ->assertJsonPath('daily_sales', null)
             ->assertJsonPath('product_origins', ['import' => 0, 'local' => 4]);
 
         $this->getJson('/api/v1/dashboard/branch?threshold=1')->assertJsonCount(1, 'low_stock');
