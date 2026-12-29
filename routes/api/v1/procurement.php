@@ -40,6 +40,7 @@ Route::middleware('org-auth')->group(function (): void {
     Route::put('purchase-orders/{purchase_order}/tally-import-number', [PurchaseOrderController::class, 'updateTallyImportNumber']);
     Route::post('purchase-orders/{purchase_order}/charge-revisions', [PurchaseOrderController::class, 'reviseCharges']);
     Route::post('purchase-orders/{purchase_order}/documents', [PurchaseOrderDocumentController::class, 'store']);
+    Route::get('purchase-orders/{purchase_order}/documents/{document}', [PurchaseOrderDocumentController::class, 'download']);
     Route::delete('purchase-orders/{purchase_order}/documents/{document}', [PurchaseOrderDocumentController::class, 'destroy']);
     Route::post('purchase-orders/{purchase_order}/payments', [PurchaseOrderPaymentController::class, 'store']);
     Route::delete('purchase-orders/{purchase_order}/payments/{payment}', [PurchaseOrderPaymentController::class, 'destroy']);
