@@ -39,8 +39,8 @@ class PurchaseOrderPolicy
 
     /**
      * Determine whether the user can update the model. Drafts are edited by
-     * whoever prepares orders; from then until completion only by the late
-     * edit roles.
+     * whoever prepares orders, and orders waiting for approval by those with
+     * the permission for it. The late edit roles may edit until completion.
      */
     public function update(User $user, PurchaseOrder $purchaseOrder): bool
     {
@@ -50,7 +50,8 @@ class PurchaseOrderPolicy
 
         return $user->hasAnyRole(self::LATE_EDIT_ROLES)
             || ($purchaseOrder->status === 'DRAFT'
-                && ($user->can('purchase-orders.create') || $user->can('purchase-orders.manage')));
+                && ($user->can('purchase-orders.create') || $user->can('purchase-orders.manage')))
+            || ($purchaseOrder->status === 'PENDING_APPROVAL' && $user->can('purchase-orders.edit-pending'));
     }
 
     /**

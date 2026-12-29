@@ -14,6 +14,7 @@ use App\Modules\Procurement\Http\Requests\UpdateTallyImportNumberRequest;
 use App\Modules\Procurement\Http\Resources\PurchaseOrderResource;
 use App\Modules\Procurement\Models\PurchaseOrder;
 use App\Modules\Procurement\Services\PurchaseOrderChargeRevisionService;
+use App\Modules\Procurement\Services\PurchaseOrderNotifications;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -28,6 +29,7 @@ class PurchaseOrderController extends Controller
         private readonly DocumentNumberGenerator $numberGenerator,
         private readonly ApprovalEngine $approvalEngine,
         private readonly PurchaseOrderChargeRevisionService $chargeRevisions,
+        private readonly PurchaseOrderNotifications $notifications,
     ) {}
 
     /**
@@ -176,6 +178,10 @@ class PurchaseOrderController extends Controller
             ]);
         });
 
+        if ($purchaseOrder->status === 'PENDING_APPROVAL') {
+            $this->notifications->changed($purchaseOrder, $request->user());
+        }
+
         return (new PurchaseOrderResource($purchaseOrder->load(self::RELATIONS)))->response();
     }
 
@@ -222,6 +228,8 @@ class PurchaseOrderController extends Controller
             $purchaseOrder->update(['status' => 'PENDING_APPROVAL']);
         });
 
+        $this->notifications->submitted($purchaseOrder);
+
         return (new PurchaseOrderResource($purchaseOrder->load(self::RELATIONS)))->response();
     }
 
@@ -243,6 +251,11 @@ class PurchaseOrderController extends Controller
             }
         });
 
+        // With further steps to go, the order still waits for an approver.
+        $purchaseOrder->status === 'APPROVED'
+            ? $this->notifications->approved($purchaseOrder, $request->user(), $request->validated('comment'))
+            : $this->notifications->submitted($purchaseOrder);
+
         return (new PurchaseOrderResource($purchaseOrder->load(self::RELATIONS)))->response();
     }
 
@@ -255,6 +268,8 @@ class PurchaseOrderController extends Controller
 
             $purchaseOrder->update(['status' => 'REJECTED']);
         });
+
+        $this->notifications->rejected($purchaseOrder, $request->user(), $request->validated('comment'));
 
         return (new PurchaseOrderResource($purchaseOrder->load(self::RELATIONS)))->response();
     }
