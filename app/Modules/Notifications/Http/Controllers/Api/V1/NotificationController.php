@@ -3,6 +3,7 @@
 namespace App\Modules\Notifications\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Procurement\Services\PaymentPlanReminders;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Notifications\DatabaseNotification;
@@ -14,8 +15,10 @@ class NotificationController extends Controller
 {
     private const SHOWN = 30;
 
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, PaymentPlanReminders $paymentPlans): JsonResponse
     {
+        rescue(fn () => $paymentPlans->sendDueNowAndThen());
+
         $user = $request->user();
 
         return response()->json([

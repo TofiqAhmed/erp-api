@@ -8,15 +8,27 @@ use App\Modules\Procurement\Http\Resources\PurchaseOrderPaymentResource;
 use App\Modules\Procurement\Models\PurchaseOrder;
 use App\Modules\Procurement\Models\PurchaseOrderPayment;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 
 class PurchaseOrderPaymentController extends Controller
 {
     public function store(StorePurchaseOrderPaymentRequest $request, PurchaseOrder $purchaseOrder): JsonResponse
     {
-        $payment = $purchaseOrder->payments()->create([
-            ...$request->validated(),
-            'created_by' => $request->user()->id,
-        ]);
+        $data = $request->validated();
+
+        $payment = DB::transaction(function () use ($data, $purchaseOrder, $request): PurchaseOrderPayment {
+            $payment = $purchaseOrder->payments()->create([
+                ...Arr::except($data, 'payment_plan_id'),
+                'created_by' => $request->user()->id,
+            ]);
+
+            if (isset($data['payment_plan_id'])) {
+                $purchaseOrder->paymentPlans()->whereKey($data['payment_plan_id'])->update(['purchase_order_payment_id' => $payment->id]);
+            }
+
+            return $payment;
+        });
 
         return (new PurchaseOrderPaymentResource($payment->load('createdBy')))->response()->setStatusCode(201);
     }

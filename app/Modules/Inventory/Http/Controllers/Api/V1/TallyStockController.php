@@ -11,6 +11,8 @@ use App\Modules\TallySync\Services\TallyCompanyContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Collection;
+use Illuminate\Validation\Rule;
 
 /**
  * Stock in hand per product, from the Tally opening balances and vouchers
@@ -24,6 +26,8 @@ class TallyStockController extends Controller
 
     public const STATUS_NEGATIVE = 'negative';
 
+    private const SORTS = ['product', 'category', 'opening', 'inward', 'outward', 'count_adjustment', 'closing', 'last_moved_on', 'status'];
+
     public function __construct(
         private readonly TallyCompanyContext $context,
         private readonly TallyStockBalanceService $balances,
@@ -34,15 +38,17 @@ class TallyStockController extends Controller
         abort_unless($request->user()->can('inventory.view'), 403);
         abort_unless($this->context->canSee($request->user()), 403);
 
-        $filters = $request->validate([
+        $input = $request->validate([
             'filter.search' => ['nullable', 'string', 'max:100'],
             'filter.category_id' => ['nullable', 'array'],
             'filter.category_id.*' => ['integer'],
             'filter.status' => ['nullable', 'array'],
             'filter.status.*' => ['in:'.self::STATUS_IN_STOCK.','.self::STATUS_OUT_OF_STOCK.','.self::STATUS_NEGATIVE],
             'filter.as_of' => ['nullable', 'date'],
+            'sort' => ['nullable', 'string', Rule::in([...self::SORTS, ...array_map(fn (string $column): string => "-{$column}", self::SORTS)])],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:500'],
-        ])['filter'] ?? [];
+        ]);
+        $filters = $input['filter'] ?? [];
 
         // Before any Tally company has reported there is simply nothing to list.
         $company = $this->context->tallyCompany() ?? '';
@@ -84,6 +90,7 @@ class TallyStockController extends Controller
             ->when($search !== '', fn ($rows) => $rows->filter(fn (array $row): bool => str_contains(mb_strtolower($row['product']['name'].' '.$row['product']['part_no']), $search)));
 
         $matching = $rows->when($filters['status'] ?? null, fn ($rows, array $statuses) => $rows->whereIn('status', $statuses))->values();
+        $matching = $this->sorted($matching, $input['sort'] ?? 'product');
         $perPage = $request->integer('per_page', 15);
         $page = new LengthAwarePaginator($matching->forPage(LengthAwarePaginator::resolveCurrentPage(), $perPage)->values(), $matching->count(), $perPage);
 
@@ -103,5 +110,38 @@ class TallyStockController extends Controller
                 ],
             ],
         ]);
+    }
+
+    /**
+     * The rows in the order of one column ("-" for descending). They come by
+     * name, which stays the order between equals; a blank comes last either way.
+     *
+     * @param  Collection<int, array<string, mixed>>  $rows
+     * @return Collection<int, array<string, mixed>>
+     */
+    private function sorted(Collection $rows, string $sort): Collection
+    {
+        $descending = str_starts_with($sort, '-');
+        $column = ltrim($sort, '-');
+
+        if ($column === 'product') {
+            return $descending ? $rows->reverse()->values() : $rows;
+        }
+
+        $value = fn (array $row): string|int|float|null => match ($column) {
+            'category' => $row['product']['category'] === null ? null : mb_strtolower($row['product']['category']['name']),
+            'status' => array_search($row['status'], [self::STATUS_IN_STOCK, self::STATUS_OUT_OF_STOCK, self::STATUS_NEGATIVE], true),
+            default => $row[$column],
+        };
+
+        return $rows->sort(function (array $a, array $b) use ($value, $descending): int {
+            [$left, $right] = [$value($a), $value($b)];
+
+            return match (true) {
+                $left === null || $right === null => ($left === null) <=> ($right === null),
+                $descending => $right <=> $left,
+                default => $left <=> $right,
+            };
+        })->values();
     }
 }

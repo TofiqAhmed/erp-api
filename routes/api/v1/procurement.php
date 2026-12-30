@@ -1,5 +1,6 @@
 <?php
 
+use App\Modules\Procurement\Http\Controllers\Api\V1\PaymentPlanController;
 use App\Modules\Procurement\Http\Controllers\Api\V1\ProductCategoryController;
 use App\Modules\Procurement\Http\Controllers\Api\V1\ProductController;
 use App\Modules\Procurement\Http\Controllers\Api\V1\PurchaseOrderController;
@@ -44,4 +45,7 @@ Route::middleware('org-auth')->group(function (): void {
     Route::delete('purchase-orders/{purchase_order}/documents/{document}', [PurchaseOrderDocumentController::class, 'destroy']);
     Route::post('purchase-orders/{purchase_order}/payments', [PurchaseOrderPaymentController::class, 'store']);
     Route::delete('purchase-orders/{purchase_order}/payments/{payment}', [PurchaseOrderPaymentController::class, 'destroy']);
+
+    Route::get('payment-plans/orders', [PaymentPlanController::class, 'orders']);
+    Route::apiResource('payment-plans', PaymentPlanController::class)->except('show');
 });

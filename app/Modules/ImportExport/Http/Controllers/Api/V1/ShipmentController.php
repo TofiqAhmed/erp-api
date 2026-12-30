@@ -9,6 +9,7 @@ use App\Modules\ImportExport\Http\Requests\UpdateShipmentRequest;
 use App\Modules\ImportExport\Http\Resources\ShipmentResource;
 use App\Modules\ImportExport\Models\Container;
 use App\Modules\ImportExport\Models\Shipment;
+use App\Modules\ImportExport\Services\ShipmentSorts;
 use App\Modules\Organization\Models\Branch;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -32,8 +33,10 @@ class ShipmentController extends Controller
                 AllowedFilter::exact('branch_id'),
                 'bl_number',
             )
-            ->allowedSorts('eta_date', 'bl_number', 'created_at')
+            ->allowedSorts(...ShipmentSorts::all())
             ->defaultSort('-created_at')
+            // Settles equals, so no shipment is repeated or missed between pages.
+            ->orderByDesc('id')
             ->paginate($request->integer('per_page', 50));
 
         return ShipmentResource::collection($shipments)->response();

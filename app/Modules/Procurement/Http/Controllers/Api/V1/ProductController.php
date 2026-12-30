@@ -8,6 +8,7 @@ use App\Modules\Procurement\Http\Requests\UpdateProductRequest;
 use App\Modules\Procurement\Http\Resources\ProductResource;
 use App\Modules\Procurement\Models\Product;
 use App\Modules\Procurement\Models\ProductCategory;
+use App\Modules\Procurement\Services\ProductSorts;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -23,14 +24,16 @@ class ProductController extends Controller
 {
     public function __construct(private readonly PackSizeService $packs) {}
 
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, ProductSorts $sorts): JsonResponse
     {
         abort_unless($request->user()->can('products.view'), 403);
 
         $products = $this->filteredProducts()
             ->with(['category', 'defaultUom', 'weightUom'])
-            ->allowedSorts('name', 'sku', 'created_at')
-            ->defaultSort('name')
+            ->allowedSorts(...$sorts->all())
+            // Settles equals, so no product is repeated or missed between pages.
+            ->orderBy('name')
+            ->orderBy('id')
             ->paginate($request->integer('per_page', 50));
 
         foreach ($products as $product) {

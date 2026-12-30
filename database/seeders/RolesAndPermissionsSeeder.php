@@ -17,7 +17,7 @@ class RolesAndPermissionsSeeder extends Seeder
         'organization' => ['manage-companies', 'manage-branches', 'manage-departments', 'manage-users', 'manage-roles', 'manage-currencies'],
         'suppliers' => ['view', 'manage'],
         'products' => ['view', 'manage'],
-        'purchase-orders' => ['view', 'create', 'edit-pending', 'manage', 'approve'],
+        'purchase-orders' => ['view', 'create', 'edit-pending', 'manage', 'approve', 'plan-payments'],
         'shipments' => ['view', 'manage'],
         'inventory' => ['view', 'receive'],
         'reports' => ['view', 'orders', 'sales', 'recovery', 'inventory', 'payments', 'suppliers', 'bills-payable', 'employee-documents', 'stock-count', 'tally-sync'],

@@ -33,6 +33,10 @@ class StorePurchaseOrderPaymentRequest extends FormRequest
             'reason' => ['required', 'string', 'max:255'],
             'reference' => ['nullable', 'string', 'max:100'],
             'notes' => ['nullable', 'string', 'max:2000'],
+            // The plan this payment carries out, if any.
+            'payment_plan_id' => ['nullable', 'integer', Rule::exists('purchase_order_payment_plans', 'id')
+                ->where('purchase_order_id', $this->route('purchase_order')->id)
+                ->whereNull('purchase_order_payment_id')],
         ];
     }
 
