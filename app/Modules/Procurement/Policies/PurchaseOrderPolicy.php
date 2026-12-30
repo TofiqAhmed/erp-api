@@ -76,6 +76,16 @@ class PurchaseOrderPolicy
     }
 
     /**
+     * Determine whether the user can plan when the order's supplier is paid.
+     */
+    public function planPayments(User $user, PurchaseOrder $purchaseOrder): bool
+    {
+        return in_array($purchaseOrder->status, PurchaseOrder::PAYABLE_STATUSES, true)
+            && $user->can('purchase-orders.plan-payments')
+            && $this->withinScope($user, $purchaseOrder);
+    }
+
+    /**
      * Determine whether the user can set the Tally import number,
      * regardless of status — it's recorded whenever the order is imported
      * into Tally, which can happen at any stage.

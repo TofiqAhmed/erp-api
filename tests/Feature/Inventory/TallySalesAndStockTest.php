@@ -99,6 +99,31 @@ class TallySalesAndStockTest extends TestCase
         $this->getJson('/api/v1/stock?filter[search]=classic')->assertJsonCount(1, 'data')->assertJsonPath('data.0.product.part_no', '101003');
     }
 
+    public function test_stock_sorts_by_each_column(): void
+    {
+        $this->sampleBook();
+        $this->actingAsUserOf(null, 'inventory.view');
+        $listed = fn (string $sort) => collect($this->getJson("/api/v1/stock?sort={$sort}")->assertOk()->json('data'));
+
+        foreach (['opening', 'inward', 'outward', 'count_adjustment', 'closing', 'last_moved_on'] as $column) {
+            $values = $listed($column)->pluck($column);
+            $this->assertGreaterThan(1, $values->count());
+            $this->assertEquals($values->sort()->values()->all(), $values->all(), $column);
+            $this->assertEquals($values->sortDesc()->values()->all(), $listed("-{$column}")->pluck($column)->all(), "-{$column}");
+        }
+
+        // SAGO closes on 34 and RICE on 124.
+        $this->assertSame('101004', $listed('closing')->first()['product']['part_no']);
+        $this->assertSame('101003', $listed('-closing')->first()['product']['part_no']);
+
+        $names = $listed('product')->pluck('product.name');
+        $this->assertSame($names->reverse()->values()->all(), $listed('-product')->pluck('product.name')->all());
+        $listed('category');
+        $listed('-status');
+
+        $this->getJson('/api/v1/stock?sort=unknown')->assertUnprocessable();
+    }
+
     public function test_invoices_and_returns_become_sales_with_their_totals(): void
     {
         $this->sampleBook();

@@ -15,6 +15,7 @@ use App\Modules\Procurement\Http\Resources\PurchaseOrderResource;
 use App\Modules\Procurement\Models\PurchaseOrder;
 use App\Modules\Procurement\Services\PurchaseOrderChargeRevisionService;
 use App\Modules\Procurement\Services\PurchaseOrderNotifications;
+use App\Modules\Procurement\Services\PurchaseOrderSorts;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -55,8 +56,10 @@ class PurchaseOrderController extends Controller
                 AllowedFilter::exact('branch_id'),
                 'po_number',
             )
-            ->allowedSorts('order_date', 'po_number', 'created_at')
+            ->allowedSorts(...PurchaseOrderSorts::all())
             ->defaultSort('-created_at')
+            // Settles equals, so no order is repeated or missed between pages.
+            ->orderByDesc('id')
             ->paginate($request->integer('per_page', 50));
 
         return PurchaseOrderResource::collection($orders)->response();

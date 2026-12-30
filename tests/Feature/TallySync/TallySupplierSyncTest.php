@@ -216,6 +216,12 @@ class TallySupplierSyncTest extends TestCase
 
         $this->assertEquals(['Baba Enterprises' => 1200.25, 'Paid Ahead' => -75, 'Quiet Mills' => 0], $balances);
 
+        // A supplier without a ledger has no balance, and comes last either way.
+        Supplier::create(['code' => 'X-1', 'name' => 'No Ledger']);
+        $byBalance = fn (string $sort): array => collect($this->getJson("/api/v1/suppliers?sort={$sort}")->assertOk()->json('data'))->pluck('name')->all();
+        $this->assertSame(['Paid Ahead', 'Quiet Mills', 'Baba Enterprises', 'No Ledger'], $byBalance('balance'));
+        $this->assertSame(['Baba Enterprises', 'Quiet Mills', 'Paid Ahead', 'No Ledger'], $byBalance('-balance'));
+
         $baba = Supplier::query()->where('tally_guid', 'l-1')->value('id');
         $this->getJson("/api/v1/suppliers/{$baba}")->assertOk()->assertJsonPath('data.balance', 1200.25);
     }

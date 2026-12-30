@@ -28,14 +28,15 @@ class Notifier
     /**
      * Nobody is told about their own action, and deactivated users are left
      * out. A failure is reported but never undoes what was just done.
+     * `actorToo` is for reminders, which are nobody's own action.
      *
      * @param  User|iterable<User>|null  $recipients
      */
-    public function send(User|iterable|null $recipients, AppNotification $notification): void
+    public function send(User|iterable|null $recipients, AppNotification $notification, bool $actorToo = false): void
     {
-        rescue(function () use ($recipients, $notification): void {
+        rescue(function () use ($recipients, $notification, $actorToo): void {
             $users = collect($recipients instanceof User ? [$recipients] : $recipients)
-                ->filter(fn (?User $user) => $user !== null && $user->is_active && $user->id !== Auth::id())
+                ->filter(fn (?User $user) => $user !== null && $user->is_active && ($actorToo || $user->id !== Auth::id()))
                 ->unique('id');
 
             Notification::send($users, $notification);

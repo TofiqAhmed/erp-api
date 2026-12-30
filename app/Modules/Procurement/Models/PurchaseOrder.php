@@ -21,6 +21,9 @@ class PurchaseOrder extends Model
 {
     use HasOrgScope, LogsActivity;
 
+    /** Only an approved order is paid; the rest never owe the supplier anything. */
+    public const PAYABLE_STATUSES = ['APPROVED', 'SHIPPED', 'PARTIALLY_SHIPPED', 'COMPLETED'];
+
     public function getActivitylogOptions(): LogOptions
     {
         return LogOptions::defaults()
@@ -124,6 +127,31 @@ class PurchaseOrder extends Model
     public function payments(): HasMany
     {
         return $this->hasMany(PurchaseOrderPayment::class);
+    }
+
+    /**
+     * @return HasMany<PurchaseOrderPaymentPlan, $this>
+     */
+    public function paymentPlans(): HasMany
+    {
+        return $this->hasMany(PurchaseOrderPaymentPlan::class);
+    }
+
+    /** What is still to pay, in the order's currency. Uses the loaded payments. */
+    public function balance(): float
+    {
+        return round(max(0, (float) $this->pi_amount - (float) $this->payments->sum('amount')), 2);
+    }
+
+    /** What is still to pay and in no open plan, leaving out the plan given. */
+    public function unplannedBalance(?PurchaseOrderPaymentPlan $except = null): float
+    {
+        $planned = $this->paymentPlans
+            ->whereNull('purchase_order_payment_id')
+            ->where('id', '!=', $except?->id)
+            ->sum('amount');
+
+        return round(max(0, $this->balance() - (float) $planned), 2);
     }
 
     /**
