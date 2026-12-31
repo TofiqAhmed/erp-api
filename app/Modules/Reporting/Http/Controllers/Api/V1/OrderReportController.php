@@ -5,6 +5,7 @@ namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Modules\ImportExport\Models\Container;
 use App\Modules\ImportExport\Models\Shipment;
+use App\Modules\Procurement\Models\Product;
 use App\Modules\Procurement\Models\PurchaseOrder;
 use App\Modules\Procurement\Models\PurchaseOrderItem;
 use Illuminate\Http\JsonResponse;
@@ -72,7 +73,7 @@ class OrderReportController extends Controller
         }
 
         if (! $summaryOnly) {
-            $orders->loadMissing(['items.product:id,name', 'items.uom:id,code']);
+            $orders->loadMissing(['items.product:id,name,part_no', 'items.uom:id,code']);
         }
 
         $containers = $this->uniqueContainers($orders);
@@ -155,6 +156,7 @@ class OrderReportController extends Controller
                 return [
                     'id' => $item->id,
                     'product' => $item->product->name ?? $item->description,
+                    'origin' => Product::originOf($item->product?->part_no),
                     'unit' => $item->uom?->code,
                     'ordered' => $ordered,
                     'shipped' => $shipped,
