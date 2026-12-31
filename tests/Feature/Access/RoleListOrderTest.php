@@ -3,6 +3,11 @@
 namespace Tests\Feature\Access;
 
 use App\Models\User;
+use App\Modules\Access\Models\OrgScopeAssignment;
+use App\Modules\Organization\Models\Branch;
+use App\Modules\Organization\Models\Company;
+use App\Modules\Organization\Models\Country;
+use App\Modules\Organization\Models\Region;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
@@ -53,6 +58,31 @@ class RoleListOrderTest extends TestCase
             'Accountant',
             'Tally Agent',
         ], $names);
+    }
+
+    public function test_each_role_names_its_users_in_the_branches_the_reader_may_see(): void
+    {
+        $region = Region::query()->create(['code' => 'MEA', 'name' => 'Middle East']);
+        $country = Country::query()->create(['iso2' => 'SA', 'iso3' => 'SAU', 'name' => 'Saudi Arabia', 'region_id' => $region->id]);
+        $company = Company::query()->create(['region_id' => $region->id, 'country_id' => $country->id, 'name' => 'KSA Co']);
+        [$jeddah, $riyadh] = array_map(fn (string $name) => Branch::query()->create(['company_id' => $company->id, 'country_id' => $country->id, 'name' => $name, 'code' => $name, 'type' => 'branch']), ['Jeddah', 'Riyadh']);
+        Role::findOrCreate('Driver', 'web');
+        User::factory()->create(['name' => 'Zaid', 'branch_id' => $jeddah->id])->assignRole('Driver');
+        User::factory()->create(['name' => 'Adil', 'branch_id' => $riyadh->id, 'is_active' => false])->assignRole('Driver');
+
+        $names = function (string $scope, ?int $id): array {
+            $reader = User::factory()->create();
+            $reader->givePermissionTo(Permission::findOrCreate('organization.manage-roles', 'web'));
+            OrgScopeAssignment::query()->create(['user_id' => $reader->id, 'scope_type' => $scope, 'scope_id' => $id]);
+            Sanctum::actingAs($reader);
+            $role = collect($this->getJson('/api/v1/roles')->assertOk()->json('data'))->firstWhere('name', 'Driver');
+            $this->assertSame(2, $role['users_count']);
+
+            return array_map(fn (array $user): array => [$user['name'], $user['branch'], $user['is_active']], $role['users']);
+        };
+
+        $this->assertSame([['Adil', 'Riyadh', false], ['Zaid', 'Jeddah', true]], $names('global', null));
+        $this->assertSame([['Zaid', 'Jeddah', true]], $names('branch', $jeddah->id));
     }
 
     public function test_role_options_are_open_to_user_managers_without_role_permissions(): void

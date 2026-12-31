@@ -3,7 +3,10 @@
 namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Modules\ImportExport\Models\Container;
+use App\Modules\ImportExport\Models\ContainerItem;
 use App\Modules\ImportExport\Models\Shipment;
+use App\Modules\ImportExport\Models\ShipmentItem;
 use App\Modules\Inventory\Services\TallyProductLookup;
 use App\Modules\Inventory\Services\TallyStockBalanceService;
 use App\Modules\Procurement\Models\Product;
@@ -145,6 +148,7 @@ class OrderStockReportController extends Controller
                         'shipped' => (float) $booked->sum('qty'),
                         'received' => round($received, 3),
                         'coming' => $coming,
+                        'containers' => $this->containers($order, $item, $booked),
                         'coming_value' => round($coming * $this->unitCost($order, $item), 2),
                         'next_eta' => $booked->pluck('shipment')->where('status', '!=', 'COMPLETE')->pluck('eta_date')->filter()->min()?->toDateString(),
                     ];
@@ -169,6 +173,48 @@ class OrderStockReportController extends Controller
         $declared = (float) $shipment->containers->sum('qty_declared');
 
         return $declared > 0 ? $shipped * min(1, (float) $shipment->containers->sum('qty_offloaded') / $declared) : 0.0;
+    }
+
+    /**
+     * The containers an order line is still to come in. An order's count is not
+     * divided among its products: `shared` tells that others come in them too.
+     *
+     * @param  Collection<int, ShipmentItem>  $booked  What was shipped of the line
+     * @return array{booked: list<int>, not_booked: int|null, shared: bool} `booked` by id; `not_booked` null when the order has no count
+     */
+    private function containers(PurchaseOrder $order, PurchaseOrderItem $item, Collection $booked): array
+    {
+        $shared = false;
+        $waiting = [];
+
+        foreach ($booked->pluck('shipment')->unique('id') as $shipment) {
+            $itemised = $shipment->containers->contains(fn (Container $container): bool => $container->items->isNotEmpty());
+
+            foreach ($shipment->containers as $container) {
+                $holds = $itemised
+                    ? $container->items->contains(fn (ContainerItem $content): bool => $content->purchase_order_item_id === $item->id && $content->qty_offloaded < $content->qty)
+                    : in_array($container->status, ['PENDING', 'PARTIAL'], true);
+                if ($holds) {
+                    $waiting[] = $container->id;
+                    $shared = $shared || ($itemised
+                        ? $container->items->contains('product_id', '!=', $item->product_id)
+                        : $order->shipmentItems->where('shipment_id', $shipment->id)->contains('product_id', '!=', $item->product_id));
+                }
+            }
+        }
+
+        $toShip = fn (PurchaseOrderItem $line): bool => (float) $line->qty > (float) $order->shipmentItems->where('purchase_order_item_id', $line->id)->sum('qty');
+        $notBooked = match (true) {
+            ! $toShip($item) => 0,
+            $order->container_count === null => null,
+            default => max(0, $order->container_count - $order->shipmentItems->pluck('shipment')->unique('id')->sum(fn (Shipment $shipment): int => $shipment->containers->count())),
+        };
+
+        return [
+            'booked' => $waiting,
+            'not_booked' => $notBooked,
+            'shared' => $shared || ($notBooked > 0 && $order->items->contains(fn (PurchaseOrderItem $other): bool => $other->product_id !== $item->product_id && $toShip($other))),
+        ];
     }
 
     /** In SAR. An order without a direct cost is taken at its price. */

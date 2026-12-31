@@ -105,6 +105,23 @@ class SalesReportTest extends TestCase
             ->assertJsonCount(0, 'products');
     }
 
+    public function test_each_customer_names_its_salesman(): void
+    {
+        $this->master('ledger_group', 'Sundry Debtors', 'Current Assets');
+        $this->master('ledger_group', 'Noman Customers', 'Sundry Debtors');
+        $this->master('ledger', 'Noman Recovery', 'Cash Recovery');
+        $this->master('ledger', 'Bagala One', 'Noman Customers');
+        $bill = TallySale::query()->where('voucher_number', 'INV-B')->firstOrFail();
+        $this->actingAsUserOf(null, 'reports.sales', 'sales.view');
+
+        // On the customer's account, then paid in cash.
+        foreach (['Bagala One', 'Cash'] as $ledger) {
+            $bill->update(['party' => 'Bagala One', 'party_ledger' => $ledger]);
+            $salesmen = array_column($this->getJson(self::URL)->assertOk()->json('customers'), 'salesmen', 'party');
+            $this->assertEquals(['Bagala One' => ['Noman'], 'Nabeel Traders' => []], $salesmen);
+        }
+    }
+
     public function test_details_list_the_bills_customers_and_products_behind_a_figure(): void
     {
         $this->actingAsUserOf(null, 'reports.sales');

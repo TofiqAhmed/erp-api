@@ -304,6 +304,8 @@ class SalesReportController extends Controller
      */
     private function customerRows(Builder $bills): array
     {
+        $ledgers = (clone $bills)->toBase()->distinct()->get(['party', 'party_ledger'])->groupBy('party');
+
         return $bills->toBase()
             ->selectRaw("party, sum(case when kind = 'sale' then 1 else 0 end) as invoices, sum(case when kind = 'sale' then amount else 0 end) as sales, sum(case when kind = 'return' then amount else 0 end) as returns, max(voucher_date) as last_date")
             ->groupBy('party')
@@ -312,12 +314,30 @@ class SalesReportController extends Controller
             ->get()
             ->map(fn (object $row): array => [
                 'party' => $row->party,
+                'salesmen' => $this->salesmenOf($row->party, $ledgers->get((string) $row->party, collect())->pluck('party_ledger')),
                 'invoices' => (int) $row->invoices,
                 'sales' => round((float) $row->sales, 2),
                 'returns' => round((float) $row->returns, 2),
                 'net' => round((float) $row->sales - (float) $row->returns, 2),
                 'last_date' => Carbon::parse($row->last_date)->toDateString(),
             ])
+            ->all();
+    }
+
+    /**
+     * Whose customer it is, named as in the salesman filter. The customer's own
+     * ledger tells it for cash bills too; a buyer without one has nobody.
+     *
+     * @param  Collection<int, string|null>  $ledgers  The ledgers the customer's bills are on
+     * @return list<string>
+     */
+    private function salesmenOf(?string $party, Collection $ledgers): array
+    {
+        return $ledgers->prepend($party)
+            ->filter(fn (?string $ledger): bool => $ledger !== null && $this->groups->isCustomer($ledger))
+            ->map(fn (string $ledger): string => $this->groups->holderOf($ledger))
+            ->unique()
+            ->values()
             ->all();
     }
 
