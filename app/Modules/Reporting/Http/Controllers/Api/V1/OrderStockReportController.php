@@ -120,7 +120,7 @@ class OrderStockReportController extends Controller
         return PurchaseOrder::query()
             ->where('company_id', $this->context->erpCompanyId())
             ->whereIn('status', self::OPEN_STATUSES)
-            ->with(['supplier:id,name', 'items.uom:id,code', 'shipmentItems.shipment.containers.items'])
+            ->with(['supplier:id,name', 'items.uom:id,code', 'items.packings', 'shipmentItems.shipment.containers.items'])
             ->orderBy('order_date')
             ->orderBy('id')
             ->get()
@@ -145,6 +145,7 @@ class OrderStockReportController extends Controller
                         'supplier' => $order->supplier?->name,
                         'unit' => $item->uom?->code,
                         'ordered' => (float) $item->qty,
+                        'ordered_mt' => $this->tonnes($item),
                         'shipped' => (float) $booked->sum('qty'),
                         'received' => round($received, 3),
                         'coming' => $coming,
@@ -215,6 +216,27 @@ class OrderStockReportController extends Controller
             'not_booked' => $notBooked,
             'shared' => $shared || ($notBooked > 0 && $order->items->contains(fn (PurchaseOrderItem $other): bool => $other->product_id !== $item->product_id && $toShip($other))),
         ];
+    }
+
+    /**
+     * What was ordered in metric tons: as typed on an order in MT, else by the
+     * weight of its bags or cartons. Null when neither tells it.
+     */
+    private function tonnes(PurchaseOrderItem $item): ?float
+    {
+        $inTonnes = $item->price_basis === 'PER_MT';
+        if ($inTonnes && $item->order_qty !== null) {
+            return (float) $item->order_qty;
+        }
+
+        $packing = $item->packings->first();
+        if ($packing === null || $packing->pack_weight_unit !== 'KG' || (float) $packing->pack_weight_value <= 0) {
+            return null;
+        }
+
+        $packs = (float) ($inTonnes ? $item->qty : $item->order_qty ?? $item->qty);
+
+        return round($packs * (float) $packing->pack_weight_value / 1000, 3);
     }
 
     /** In SAR. An order without a direct cost is taken at its price. */
