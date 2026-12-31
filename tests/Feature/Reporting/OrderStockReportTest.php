@@ -61,6 +61,10 @@ class OrderStockReportTest extends TestCase
         $this->assertSame(['PO-1', 'PO-2'], array_column($rice['orders'], 'po_number'));
         $this->assertEquals([100, 60, 30, 70], [$rice['orders'][1]['ordered'], $rice['orders'][1]['shipped'], $rice['orders'][1]['received'], $rice['orders'][1]['coming']]);
 
+        $this->assertSame('LOCAL', $rice['origin']);
+        Product::query()->where('name', self::RICE)->update(['part_no' => 'IMP-101003']);
+        $this->getJson(self::URL)->assertJsonPath('products.0.origin', 'IMPORT')->assertJsonPath('products.1.origin', 'LOCAL');
+
         $sago = $response->json('products.1');
         $this->assertEquals([50, 0, 50, []], [$sago['on_hand'], $sago['coming'], $sago['total'], $sago['orders']]);
     }
@@ -96,12 +100,12 @@ class OrderStockReportTest extends TestCase
         $this->order('PO-1', 'APPROVED', 40)->update(['direct_cost' => 12]);
         // No direct cost: 10 for 10 bags at 3.75.
         $this->order('PO-2', 'APPROVED', 10);
-        PurchaseOrder::query()->where('po_number', 'PO-2')->update(['exchange_rate_to_sar' => 3.75]);
+        PurchaseOrder::query()->where('po_number', 'PO-2')->update(['exchange_rate_to_sar' => 3.75, 'payment_type' => 'CREDIT']);
 
         $this->actingAsUserOf($this->ksa, 'reports.orders', 'reports.inventory');
         $row = $this->getJson(self::URL)->assertOk()->json('products.0');
         $this->assertEquals([900, 517.5, 1417.5], [$row['stock_value'], $row['coming_value'], $row['total_value']]);
-        $this->assertEquals([480, 37.5], array_column($row['orders'], 'coming_value'));
+        $this->assertEquals(['CASH' => 480, 'CREDIT' => 37.5], array_column($row['orders'], 'coming_value', 'payment_type'));
 
         $this->actingAsUserOf($this->ksa, 'reports.orders');
         $row = $this->getJson(self::URL)->assertOk()->json('products.0');
