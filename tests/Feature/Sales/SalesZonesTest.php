@@ -348,6 +348,38 @@ class SalesZonesTest extends TestCase
         $this->assertDatabaseCount('sales_area_customers', 0);
     }
 
+    public function test_the_locations_are_put_in_the_zones_of_the_sheet(): void
+    {
+        $this->actingAsUserOf($this->ksa, ...self::EVERY);
+        SalesArea::query()->delete();
+        SalesZone::query()->delete();
+
+        // With nothing there yet, the zones and locations are made first.
+        $this->artisan('sales:assign-zones')->assertSuccessful();
+        $page = $this->getJson('/api/v1/sales-zones')->assertOk()->assertJsonCount(0, 'unassigned');
+        $zones = collect($page->json('zones'))->mapWithKeys(fn (array $zone): array => [$zone['name'] => array_column($zone['areas'], 'name')]);
+        $this->assertSame([3, 5, 6, 4, 2, 4, 5, 4, 9, 11, 11, 7, 6, 3, 5, 3, 3, 0], $zones->map(fn (array $names): int => count($names))->values()->all());
+        $this->assertSame(['MAKKAH', 'MALKAN', 'JAMOOM', 'BAHRAH', 'BIN LADEN CAMP'], $zones['Zone 2']);
+        $this->assertDatabaseCount('sales_area_assignments', 0);
+
+        // What someone placed elsewhere stays there; what has no zone goes back.
+        $zone = SalesZone::query()->where('name', 'Zone 18')->firstOrFail();
+        SalesArea::query()->where('name', 'ZAHIDI')->update(['sales_zone_id' => $zone->id]);
+        SalesArea::query()->where('name', 'MAKKAH')->update(['sales_zone_id' => null]);
+        $this->artisan('sales:assign-zones')->expectsOutputToContain('ZAHIDI')->assertSuccessful();
+        $this->assertSame(['ZAHIDI'], $zone->areas()->pluck('name')->all());
+        $this->assertSame(2, SalesArea::query()->where('name', 'MAKKAH')->whereNotNull('sales_zone_id')->distinct()->count('sales_zone_id'));
+        $this->assertDatabaseCount('sales_areas', 91);
+    }
+
+    public function test_nothing_is_assigned_when_a_zone_is_missing(): void
+    {
+        // Only Zone 1 is there.
+        SalesArea::query()->update(['sales_zone_id' => null]);
+        $this->artisan('sales:assign-zones')->assertFailed();
+        $this->assertDatabaseMissing('sales_areas', ['sales_zone_id' => SalesZone::query()->value('id')]);
+    }
+
     private function khadimHas(SalesArea ...$areas): void
     {
         $this->assign($areas, 'Khadim', '2026-12-01')->assertNoContent();
