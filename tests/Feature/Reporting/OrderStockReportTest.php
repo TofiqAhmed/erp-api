@@ -93,6 +93,34 @@ class OrderStockReportTest extends TestCase
         $this->assertCount(1, $row['orders']);
     }
 
+    public function test_it_tells_the_containers_a_product_is_still_to_come_in(): void
+    {
+        // 5 containers: one offloaded, one on its way, 3 not booked.
+        $item = $this->order('PO-1', 'PARTIALLY_SHIPPED', 100);
+        $order = PurchaseOrder::query()->findOrFail($item->purchase_order_id);
+        $order->update(['container_count' => 5]);
+        $shipment = $this->shipment($item, 60);
+        $ids = [];
+        foreach ([30, null] as $n => $offloaded) {
+            $container = $shipment->containers()->create(['container_number' => "C-$n", 'qty_declared' => 30, 'qty_offloaded' => $offloaded ?? 0]);
+            $container->items()->create(['purchase_order_item_id' => $item->id, 'product_id' => $item->product_id, 'qty' => 30, 'qty_offloaded' => $offloaded]);
+            $ids[] = $container->id;
+        }
+        // An order that never said how many.
+        $this->order('PO-2', 'APPROVED', 10);
+
+        $this->actingAsUserOf($this->ksa, 'reports.orders');
+        $lines = $this->getJson(self::URL)->assertOk()->json('products.0.orders');
+        $this->assertSame(['booked' => [$ids[1]], 'not_booked' => 3, 'shared' => false], $lines[0]['containers']);
+        $this->assertSame(['booked' => [], 'not_booked' => null, 'shared' => false], $lines[1]['containers']);
+
+        // Another product of the order, not shipped yet, comes in the same 3.
+        $order->items()->create([...$item->only(['uom_id', 'qty', 'price_per_unit', 'price_basis', 'currency_id', 'line_amount']), 'product_id' => Product::query()->where('name', self::SAGO)->firstOrFail()->id]);
+        $products = collect($this->getJson(self::URL)->assertOk()->json('products'))->keyBy('name');
+        $this->assertSame(['booked' => [$ids[1]], 'not_booked' => 3, 'shared' => true], $products[self::RICE]['orders'][0]['containers']);
+        $this->assertSame(['booked' => [], 'not_booked' => 3, 'shared' => true], $products[self::SAGO]['orders'][0]['containers']);
+    }
+
     public function test_values_need_the_inventory_permission(): void
     {
         $rice = TallyMaster::query()->where('name', self::RICE)->firstOrFail();
