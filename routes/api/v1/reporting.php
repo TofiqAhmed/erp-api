@@ -8,6 +8,7 @@ use App\Modules\Reporting\Http\Controllers\Api\V1\EmployeeDocumentsReportControl
 use App\Modules\Reporting\Http\Controllers\Api\V1\InventoryReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\InventoryReportDetailController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\OrderReportController;
+use App\Modules\Reporting\Http\Controllers\Api\V1\OrderStockReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\OwnAccountController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\PaymentReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\RecoveryOutstandingController;
@@ -33,6 +34,7 @@ Route::middleware('org-auth')->group(function (): void {
     Route::get('dashboard/sales/balances', [OwnAccountController::class, 'balances']);
     Route::get('dashboard/sales/months', [OwnAccountController::class, 'months']);
     Route::get('reports/orders', OrderReportController::class);
+    Route::get('reports/orders/stock', OrderStockReportController::class);
     Route::get('reports/inventory', InventoryReportController::class);
     Route::get('reports/inventory/details', InventoryReportDetailController::class);
     Route::get('reports/payments', PaymentReportController::class);

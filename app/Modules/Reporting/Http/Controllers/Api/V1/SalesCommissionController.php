@@ -4,6 +4,8 @@ namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Reporting\Services\CommissionBasis;
+use App\Modules\Sales\Models\SalesAreaAssignment;
+use App\Modules\Sales\Services\SalesAreaCovers;
 use App\Modules\TallySync\Models\SalesmanCover;
 use App\Modules\TallySync\Services\TallyCompanyContext;
 use App\Modules\TallySync\Services\TallyCustomerGroups;
@@ -18,8 +20,10 @@ use Illuminate\Support\Collection;
 /**
  * Each salesman's commission of a month: a percentage of the money the
  * salesman collected, from anyone's customers, less the VAT included in
- * it. Beside it stand the month's sales, those of covered days under the one
- * who covered.
+ * it. What came in the name of a salesman who was away, from the customers of
+ * a location another one covered, is the commission of the one who covered.
+ * Beside it stand the month's sales, those of covered days under the one who
+ * covered.
  */
 class SalesCommissionController extends Controller
 {
@@ -28,6 +32,7 @@ class SalesCommissionController extends Controller
         private readonly TallySalesmanMonths $months,
         private readonly TallyCustomerGroups $groups,
         private readonly TallyRecoveryReader $receipts,
+        private readonly SalesAreaCovers $areaCovers,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -41,7 +46,7 @@ class SalesCommissionController extends Controller
         ]);
         $rates = $this->rates($filters['month']);
         $company = $this->context->tallyCompany();
-        $rows = $covers = collect();
+        $rows = $covers = $areaCovers = collect();
 
         if ($company !== null && $this->context->canSee($request->user())) {
             $month = Carbon::createFromFormat('!Y-m', $filters['month']);
@@ -50,7 +55,8 @@ class SalesCommissionController extends Controller
                 ->orderBy('salesman')
                 ->orderBy('from_date')
                 ->get();
-            $rows = $this->rows($company, $month, $covers, $rates);
+            $areaCovers = $this->areaCovers->during($company, $month, $month->copy()->endOfMonth());
+            $rows = $this->rows($company, $month, $covers, $areaCovers, $rates);
         }
 
         return response()->json([
@@ -62,6 +68,12 @@ class SalesCommissionController extends Controller
                 ->sortByDesc('recovery')
                 ->values(),
             'covers' => $covers,
+            // Those of single locations, written on the Sales zones page.
+            'area_covers' => $areaCovers->map(fn (SalesAreaAssignment $cover): array => [
+                'id' => $cover->id, 'zone' => $cover->area->zoneName(), 'area' => $cover->area->name,
+                'salesman' => $cover->covers_for, 'covered_by' => $cover->salesman,
+                'from_date' => $cover->from_date->toDateString(), 'to_date' => $cover->to_date->toDateString(),
+            ]),
             'salesman_options' => $rows->isEmpty() ? [] : $this->groups->salesmen(),
         ]);
     }
@@ -82,15 +94,16 @@ class SalesCommissionController extends Controller
      * The salesmen who sold or collected in the month.
      *
      * @param  Collection<int, SalesmanCover>  $covers
+     * @param  Collection<int, SalesAreaAssignment>  $areaCovers
      * @param  array{percent: float|int, vat_percent: float|int}  $rates
-     * @return Collection<int, array{salesman: string, sales: float, sold: list<array{customers_of: string, from: string, to: string, sales: float}>, recovery: float, vat: float, without_vat: float, commission: float, payable: float}>
+     * @return Collection<int, array{salesman: string, sales: float, sold: list<array{customers_of: string, from: string, to: string, sales: float, area_cover?: array{id: int, area: string}}>, recovery: float, vat: float, without_vat: float, commission: float, payable: float}>
      */
-    private function rows(string $company, Carbon $month, Collection $covers, array $rates): Collection
+    private function rows(string $company, Carbon $month, Collection $covers, Collection $areaCovers, array $rates): Collection
     {
         $this->groups->load($company);
 
-        $sold = $this->sold($company, $month, $covers);
-        $recovery = $this->receipts->receipts($company, $month, $month->copy()->endOfMonth())
+        $sold = $this->sold($company, $month, $covers, $areaCovers);
+        $recovery = $this->areaCovers->receipts($company, $this->receipts->receipts($company, $month, $month->copy()->endOfMonth()))
             ->groupBy('salesman')
             ->filter(fn (Collection $receipts, string $name): bool => $this->groups->isSalesman($name))
             ->map(fn (Collection $receipts): float => round($receipts->sum(CommissionBasis::collected(...)), 2));
@@ -117,12 +130,13 @@ class SalesCommissionController extends Controller
 
     /**
      * Whose customers each salesman sold to, and on which days: the salesman's
-     * own, but for the days another one covered them.
+     * own, but for the days another one covered them or some of their locations.
      *
      * @param  Collection<int, SalesmanCover>  $covers
-     * @return Collection<string, list<array{customers_of: string, from: string, to: string, sales: float}>> by the one who sold
+     * @param  Collection<int, SalesAreaAssignment>  $areaCovers
+     * @return Collection<string, list<array{customers_of: string, from: string, to: string, sales: float, area_cover?: array{id: int, area: string}}>> by the one who sold
      */
-    private function sold(string $company, Carbon $month, Collection $covers): Collection
+    private function sold(string $company, Carbon $month, Collection $covers, Collection $areaCovers): Collection
     {
         $first = $month->toDateString();
         $last = $month->copy()->endOfMonth()->toDateString();
@@ -152,14 +166,25 @@ class SalesCommissionController extends Controller
                 ->groupBy('salesman')
                 ->map(fn (Collection $rows): float => round($rows->sum('net_sales'), 2))]);
 
+        $lent = $areaCovers->map(fn (SalesAreaAssignment $cover): array => [
+            'seller' => $cover->salesman, 'customers_of' => $cover->covers_for,
+            'from' => max($first, $cover->from_date->toDateString()), 'to' => min($last, $cover->to_date->toDateString()),
+            'sales' => round($this->areaCovers->customers($company, $cover, $month, $month->copy()->endOfMonth())->sum('net_sales'), 2),
+            'area_cover' => ['id' => $cover->id, 'area' => $cover->area->name],
+        ]);
+        // The two kinds of cover never share a day, so a lent location's days are all in one stretch.
+        $lentIn = fn (array $stretch): float => $stretch[0] !== $stretch[1] ? 0.0 : $lent
+            ->where('customers_of', $stretch[1])->where('from', '>=', $stretch[2])->where('to', '<=', $stretch[3])->sum('sales');
+
         return $sales["$first $last"]->keys()
             ->diff($covers->pluck('salesman'))
             ->map(fn (string $name): array => [$name, $name, $first, $last])
             ->concat($stretches)
             ->map(fn (array $stretch): array => [
                 'seller' => $stretch[0], 'customers_of' => $stretch[1], 'from' => $stretch[2], 'to' => $stretch[3],
-                'sales' => $sales["$stretch[2] $stretch[3]"][$stretch[1]] ?? 0.0,
+                'sales' => round(($sales["$stretch[2] $stretch[3]"][$stretch[1]] ?? 0.0) - $lentIn($stretch), 2),
             ])
+            ->concat($lent)
             ->filter(fn (array $part): bool => $part['sales'] != 0)
             ->groupBy('seller')
             ->map(fn (Collection $parts): array => $parts->map(fn (array $part): array => Arr::except($part, 'seller'))->values()->all());

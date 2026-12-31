@@ -3,6 +3,7 @@
 namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Sales\Services\SalesAreaCovers;
 use App\Modules\TallySync\Models\SalesmanCover;
 use App\Modules\TallySync\Services\TallyCompanyContext;
 use App\Modules\TallySync\Services\TallyCustomerGroups;
@@ -22,6 +23,7 @@ class SalesmanCoverController extends Controller
     public function __construct(
         private readonly TallyCompanyContext $context,
         private readonly TallyCustomerGroups $groups,
+        private readonly SalesAreaCovers $areaCovers,
     ) {}
 
     public function store(Request $request): JsonResponse
@@ -45,6 +47,12 @@ class SalesmanCoverController extends Controller
 
         if ($other !== null) {
             throw ValidationException::withMessages(['from_date' => "{$other->covered_by} already covers {$other->salesman} from {$other->from_date->format('d/m/Y')} to {$other->to_date->format('d/m/Y')}."]);
+        }
+
+        $area = $this->areaCovers->during($company, Carbon::parse($data['from_date']), Carbon::parse($data['to_date']))->firstWhere('covers_for', $data['salesman']);
+
+        if ($area !== null) {
+            throw ValidationException::withMessages(['from_date' => "{$area->salesman} covers {$area->area->name} for {$area->covers_for} on some of these days, on the Sales zones page."]);
         }
 
         $cover = SalesmanCover::query()->create([...$data, 'company_name' => $company, 'created_by' => $request->user()->id]);

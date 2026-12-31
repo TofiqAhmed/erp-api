@@ -3,6 +3,7 @@
 namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Sales\Services\SalesAreaCovers;
 use App\Modules\TallySync\Services\TallyCompanyContext;
 use App\Modules\TallySync\Services\TallyCustomerGroups;
 use App\Modules\TallySync\Services\TallyRecoveryReader;
@@ -38,6 +39,7 @@ class RecoveryReportController extends Controller
         private readonly TallyCompanyContext $context,
         private readonly TallyRecoveryReader $reader,
         private readonly TallyCustomerGroups $groups,
+        private readonly SalesAreaCovers $areaCovers,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -55,6 +57,8 @@ class RecoveryReportController extends Controller
             'search' => ['nullable', 'string', 'max:255'],
             'receipt_sort' => ['nullable', 'string', 'in:'.implode(',', array_keys(self::RECEIPT_SORTS))],
             'direction' => ['nullable', 'string', 'in:asc,desc'],
+            // Whose commission it counts for, not who collected: they differ for covered locations.
+            'for_commission' => ['nullable', 'boolean'],
         ]);
 
         $company = $this->context->tallyCompany();
@@ -81,6 +85,10 @@ class RecoveryReportController extends Controller
 
         $allCurrent = $this->reader->receipts($company, $from, $to);
         $allPrevious = $this->reader->receipts($company, $previousFrom, $previousTo);
+        if (! empty($filters['for_commission'])) {
+            $allCurrent = $this->areaCovers->receipts($company, $allCurrent);
+            $allPrevious = $this->areaCovers->receipts($company, $allPrevious);
+        }
         $accounts = $this->groups->accountNumbers($company);
         $current = $this->filtered($allCurrent, $filters, $accounts);
         $previous = $this->filtered($allPrevious, $filters, $accounts);

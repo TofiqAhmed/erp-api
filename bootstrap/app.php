@@ -17,6 +17,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withCommands([
         __DIR__.'/../app/Modules/Migration/Console/Commands',
         __DIR__.'/../app/Modules/TallySync/Console/Commands',
+        __DIR__.'/../app/Modules/Sales/Console/Commands',
     ])
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->statefulApi();
