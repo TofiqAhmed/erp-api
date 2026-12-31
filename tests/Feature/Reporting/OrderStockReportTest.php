@@ -121,6 +121,20 @@ class OrderStockReportTest extends TestCase
         $this->assertSame(['booked' => [], 'not_booked' => 3, 'shared' => true], $products[self::SAGO]['orders'][0]['containers']);
     }
 
+    public function test_it_tells_the_tonnes_ordered(): void
+    {
+        $this->order('PO-1', 'APPROVED', 3125)->update(['order_qty' => 125]);
+        $bags = $this->order('PO-2', 'APPROVED', 500);
+        $bags->update(['price_basis' => 'PER_BAG', 'order_qty' => 500]);
+        $bags->packings()->create(['pack_weight_value' => 40, 'pack_weight_unit' => 'KG']);
+        // Neither tonnes nor a weight.
+        $this->order('PO-3', 'APPROVED', 10)->update(['price_basis' => 'PER_BAG', 'order_qty' => 10]);
+
+        $this->actingAsUserOf($this->ksa, 'reports.orders');
+        $orders = $this->getJson(self::URL)->assertOk()->json('products.0.orders');
+        $this->assertEquals([125, 20, null], array_column($orders, 'ordered_mt'));
+    }
+
     public function test_values_need_the_inventory_permission(): void
     {
         $rice = TallyMaster::query()->where('name', self::RICE)->firstOrFail();
