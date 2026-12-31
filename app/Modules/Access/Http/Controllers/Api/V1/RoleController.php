@@ -5,6 +5,7 @@ namespace App\Modules\Access\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Modules\Access\Models\BranchRolePermission;
+use App\Modules\Access\Services\ScopeResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -53,7 +54,7 @@ class RoleController extends Controller
      */
     private const REPLACED_PERMISSIONS = ['leaves.view', 'leaves.manage'];
 
-    public function index(Request $request): JsonResponse
+    public function index(Request $request, ScopeResolver $scopes): JsonResponse
     {
         abort_unless($request->user()->can('organization.manage-roles'), 403);
 
@@ -79,7 +80,18 @@ class RoleController extends Controller
             ->groupBy('role_id')
             ->pluck(DB::raw('count(*)'), 'role_id');
 
-        $roles = Role::query()->with('permissions:id,name')
+        // Their names, but only of users in branches the reader may see.
+        $branchIds = $scopes->trueAccessibleBranchIds($request->user());
+
+        $users = User::query()
+            ->has('roles')
+            ->when($branchIds !== null, fn ($query) => $query->whereIn('branch_id', $branchIds))
+            ->with(['branch:id,name', 'roles:id'])
+            ->orderBy('name')
+            ->get();
+
+        $roles = Role::query()
+            ->with('permissions:id,name')
             ->whereNotIn('name', $request->user()->rolesNotAssignable())
             ->get()
             ->sortBy(function (Role $role) {
@@ -95,6 +107,10 @@ class RoleController extends Controller
                 'is_custom' => $overrides->has($role->id),
                 'custom_branches' => $customBranches->get($role->id, []),
                 'users_count' => (int) ($userCounts[$role->id] ?? 0),
+                'users' => $users->filter(fn (User $user): bool => $user->roles->contains('id', $role->id))->map(fn (User $user): array => [
+                    ...$user->only(['id', 'name', 'email', 'is_active']),
+                    'branch' => $user->branch?->name,
+                ])->values(),
             ]);
 
         return response()->json(['data' => $roles]);
