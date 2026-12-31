@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Modules\Reporting\Services\CommissionBasis;
 use App\Modules\Reporting\Services\OwnSales;
 use App\Modules\Reporting\Services\SalesReportBills;
+use App\Modules\Sales\Services\SalesAreaCovers;
 use App\Modules\TallySync\Models\TallySale;
 use App\Modules\TallySync\Services\TallyCompanyContext;
 use App\Modules\TallySync\Services\TallyCustomerBills;
@@ -31,6 +32,7 @@ class OwnAccountController extends Controller
         private readonly TallyCompanyContext $context,
         private readonly OwnSales $ownSales,
         private readonly TallyCustomerGroups $groups,
+        private readonly SalesAreaCovers $areaCovers,
     ) {}
 
     public function balances(Request $request, TallyReceivables $receivables, TallyCustomerBills $bills): JsonResponse
@@ -146,7 +148,9 @@ class OwnAccountController extends Controller
     }
 
     /**
-     * The receipts the salesmen collected, from anyone's customers. One voucher
+     * The receipts that count for the salesmen: what they collected, from
+     * anyone's customers, with the locations they covered and without those
+     * covered for them. One voucher
      * often holds many customers' money; its amount is less any discount, which
      * Tally keeps for the voucher and not for each customer.
      *
@@ -157,7 +161,7 @@ class OwnAccountController extends Controller
     {
         $accounts = $this->groups->accountNumbers($company);
 
-        return $reader->receipts($company, $from, $to)
+        return $this->areaCovers->receipts($company, $reader->receipts($company, $from, $to))
             ->whereIn('salesman', $salesmen)
             ->map(fn (array $receipt): array => [
                 'date' => $receipt['date'],

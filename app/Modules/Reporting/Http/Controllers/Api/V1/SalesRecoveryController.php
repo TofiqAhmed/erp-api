@@ -3,6 +3,7 @@
 namespace App\Modules\Reporting\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Modules\Sales\Services\SalesAreaCovers;
 use App\Modules\TallySync\Services\TallyCompanyContext;
 use App\Modules\TallySync\Services\TallyCustomerGroups;
 use App\Modules\TallySync\Services\TallyRecoveryReader;
@@ -26,6 +27,7 @@ class SalesRecoveryController extends Controller
         private readonly TallySalesmanMonths $months,
         private readonly TallyCustomerGroups $groups,
         private readonly TallyRecoveryReader $receipts,
+        private readonly SalesAreaCovers $areaCovers,
     ) {}
 
     public function __invoke(Request $request): JsonResponse
@@ -82,6 +84,9 @@ class SalesRecoveryController extends Controller
             // Only some days of the month.
             'from' => ['nullable', 'required_with:to', 'date_format:Y-m-d'],
             'to' => ['nullable', 'required_with:from', 'date_format:Y-m-d', 'after_or_equal:from'],
+            // As the commission counts them: of one covered location, or without those others covered.
+            'area_cover' => ['nullable', 'integer'],
+            'less_covers' => ['nullable', 'boolean'],
         ]);
         $company = $this->context->tallyCompany();
 
@@ -95,9 +100,16 @@ class SalesRecoveryController extends Controller
         $accounts = $this->groups->accountNumbers($company);
         $collectors = $this->collectors($company, $from, $to);
 
+        if (isset($filters['area_cover'])) {
+            $cover = $this->areaCovers->during($company, $from, $to)->firstWhere('id', $filters['area_cover']) ?? abort(404);
+            $rows = $this->areaCovers->customers($company, $cover, $from, $to);
+        } else {
+            $rows = $this->months->customersBetween($company, $from, $to)->where('salesman', $filters['salesman']);
+            $rows = empty($filters['less_covers']) ? $rows : $this->areaCovers->without($company, $filters['salesman'], $rows, $from, $to);
+        }
+
         return response()->json([
-            'customers' => $this->months->customersBetween($company, $from, $to)
-                ->where('salesman', $filters['salesman'])
+            'customers' => $rows
                 ->sortByDesc('net_sales')
                 ->map(fn (array $row): array => [
                     ...$row,

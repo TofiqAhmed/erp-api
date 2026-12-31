@@ -22,6 +22,7 @@ class RolesAndPermissionsSeeder extends Seeder
         'inventory' => ['view', 'receive'],
         'reports' => ['view', 'orders', 'sales', 'recovery', 'inventory', 'payments', 'suppliers', 'bills-payable', 'employee-documents', 'stock-count', 'tally-sync'],
         'quotes' => ['view', 'manage'],
+        'sales-zones' => ['view', 'manage', 'assign', 'delete-covers'],
         'employees' => ['view', 'create', 'edit', 'delete'],
         'leaves' => ['view-requests', 'view-balances', 'view-rules', 'record-leave', 'edit-balances', 'edit-rules', 'approve'],
         'stock-counts' => ['view', 'count', 'manage', 'delete'],
