@@ -4,6 +4,7 @@ namespace App\Modules\Inventory\Services;
 
 use App\Modules\TallySync\Models\TallyMaster;
 use App\Modules\TallySync\Models\TallyStockLine;
+use Carbon\Carbon;
 use Illuminate\Support\Collection;
 
 /**
@@ -122,13 +123,169 @@ class TallyStockBalanceService
     }
 
     /**
+     * What went in the period for less than the goods had cost, by at least
+     * $least a unit. An item's lines on one bill count together, as a bag given
+     * free with the ones paid for is a discount on them. By first-in first-out that is the cost of the
+     * very stock that left, for other items the average cost up to that day.
+     * Sales that Tally had no stock for go at the average too.
+     *
+     * @return array{below: array<int, array{qty: float, amount: float, cost: float, last_cost: float|null}>, unknown: list<int>} by the id of the item's first line on the bill; cost is of one unit, last_cost is that of the latest purchase, and unknown are the lines of items without a cost
+     */
+    public function soldBelowCost(string $company, string $from, string $to, float $least): array
+    {
+        $onHand = $this->balances($company, Carbon::parse($from)->subDay()->toDateString())->map(fn (array $balance): float => $balance['closing'])->all();
+        $receipts = $this->receipts($company, $to);
+        $counted = [];
+        $known = [];
+        $below = [];
+        $unknown = [];
+        $bill = null;
+        $sold = [];
+        $judge = function () use (&$sold, &$below, &$unknown, $least): void {
+            foreach ($sold as ['id' => $id, 'value' => $value, 'qty' => $qty, 'amount' => $amount, 'last_cost' => $lastCost]) {
+                if ($value === null) {
+                    $unknown[] = $id;
+                } elseif (($value - $amount) / $qty >= $least) {
+                    $below[$id] = ['qty' => $qty, 'amount' => $amount, 'cost' => $value / $qty, 'last_cost' => $lastCost];
+                }
+            }
+
+            $sold = [];
+        };
+
+        // One line at a time: a year has hundreds of thousands.
+        $lines = TallyStockLine::query()
+            ->where('company_name', $company)
+            ->whereBetween('voucher_date', [$from, $to])
+            ->orderBy('voucher_date')
+            ->orderBy('tally_voucher_id')
+            ->orderBy('id')
+            ->toBase()
+            ->select(['id', 'tally_voucher_id', 'stock_item', 'base_type', 'qty', 'amount', 'voucher_date', 'is_physical_count'])
+            ->cursor();
+
+        foreach ($lines as $line) {
+            if ($line->tally_voucher_id !== $bill) {
+                $judge();
+                $bill = $line->tally_voucher_id;
+            }
+
+            $item = $line->stock_item;
+            $date = substr((string) $line->voucher_date, 0, 10);
+            $qty = (float) $line->qty;
+            $before = $onHand[$item] ?? 0.0;
+
+            if ($line->is_physical_count) {
+                // Counted in several places, the day's counts add up.
+                $onHand[$item] = $qty + (($counted[$item] ?? null) === $date ? $before : 0);
+                $counted[$item] = $date;
+
+                continue;
+            }
+
+            $after = $onHand[$item] = $before + $qty;
+
+            if ($line->base_type !== 'Sales' || $qty >= 0) {
+                continue;
+            }
+
+            if (($known[$item]['date'] ?? null) !== $date) {
+                $known[$item] = ['date' => $date, ...$this->costsOn($receipts[$item]['layers'] ?? [], $date)];
+            }
+
+            $cost = ($receipts[$item]['fifo'] ?? false) && $after >= 0
+                ? $this->costOfLeaving($known[$item]['stock'], $after, -$qty)
+                : $known[$item]['average'];
+
+            $value = $cost === null || $cost <= 0 ? null : $cost * -$qty;
+            $sold[$item] ??= ['id' => $line->id, 'value' => 0.0, 'qty' => 0.0, 'amount' => 0.0, 'last_cost' => $known[$item]['last']];
+            $sold[$item]['value'] = $value === null || $sold[$item]['value'] === null ? null : $sold[$item]['value'] + $value;
+            $sold[$item]['qty'] -= $qty;
+            $sold[$item]['amount'] += (float) $line->amount;
+        }
+
+        $judge();
+
+        return ['below' => $below, 'unknown' => $unknown];
+    }
+
+    /**
+     * An item's costs as they were on a day: the average, the latest purchase's,
+     * and the stock received with what went back to suppliers taken out of it,
+     * the latest first.
+     *
+     * @param  list<array{qty: float, value: float, date: string|null}>  $layers
+     * @return array{average: float|null, last: float|null, stock: list<array{qty: float, cost: float}>}
+     */
+    private function costsOn(array $layers, string $date): array
+    {
+        $layers = array_filter($layers, fn (array $layer): bool => $layer['date'] === null || $layer['date'] <= $date);
+        $stock = [];
+        $last = null;
+
+        foreach ($layers as $layer) {
+            if ($layer['qty'] > 0) {
+                $cost = $layer['value'] / $layer['qty'];
+                $last = $layer['date'] === null ? null : $cost;
+                $stock[] = ['qty' => $layer['qty'], 'cost' => $cost];
+
+                continue;
+            }
+
+            for ($back = -$layer['qty']; $back > 0 && $stock !== [];) {
+                $newest = array_key_last($stock);
+                $taken = min($back, $stock[$newest]['qty']);
+                $back -= $taken;
+                $stock[$newest]['qty'] -= $taken;
+
+                if ($stock[$newest]['qty'] <= 0) {
+                    array_pop($stock);
+                }
+            }
+        }
+
+        return ['average' => $this->averageCost(array_values($layers)), 'last' => $last, 'stock' => $stock];
+    }
+
+    /**
+     * The cost of a unit of what left first-in first-out, with $left units
+     * staying behind: those are the ones received last. Stock beyond everything
+     * received is taken at the oldest cost.
+     *
+     * @param  list<array{qty: float, cost: float}>  $stock
+     */
+    private function costOfLeaving(array $stock, float $left, float $qty): ?float
+    {
+        if ($stock === []) {
+            return null;
+        }
+
+        $value = 0.0;
+        $toGo = $qty;
+
+        foreach (array_reverse($stock) as $layer) {
+            $staying = min($left, $layer['qty']);
+            $left -= $staying;
+            $leaving = min($toGo, $layer['qty'] - $staying);
+            $value += $leaving * $layer['cost'];
+            $toGo -= $leaving;
+
+            if ($toGo <= 0) {
+                break;
+            }
+        }
+
+        return ($value + max($toGo, 0) * $stock[0]['cost']) / $qty;
+    }
+
+    /**
      * Each item's opening stock, then what was bought or made, oldest first,
      * with what went back to suppliers as less than nothing. The value of a
      * purchase includes its customs, clearing and freight, and what a later
      * voucher added to the item's cost without a quantity. With only opening
      * stock to add to, such a cost stands by itself with a quantity of 0.
      *
-     * @return array<string, array{fifo: bool, layers: list<array{qty: float, value: float}>}> by stock item name
+     * @return array<string, array{fifo: bool, layers: list<array{qty: float, value: float, date: string|null}>}> by stock item name; the opening stock has no date
      */
     private function receipts(string $company, string $asOf): array
     {
@@ -142,7 +299,7 @@ class TallyStockBalanceService
             ->orderBy('tally_voucher_id')
             ->orderBy('id')
             ->toBase()
-            ->get(['stock_item', 'base_type', 'qty', 'amount', 'landed_cost'])
+            ->get(['stock_item', 'base_type', 'qty', 'amount', 'landed_cost', 'voucher_date'])
             ->groupBy('stock_item');
 
         $receipts = [];
@@ -150,7 +307,7 @@ class TallyStockBalanceService
         foreach (TallyMaster::query()->where('company_name', $company)->where('entity', 'stock_item')->get(['name', 'payload']) as $item) {
             $openingQty = $this->number($item->payload['openingbalance'] ?? null);
             $layers = $openingQty > 0
-                ? [['qty' => $openingQty, 'value' => abs($this->number($item->payload['openingvalue'] ?? null))]]
+                ? [['qty' => $openingQty, 'value' => abs($this->number($item->payload['openingvalue'] ?? null)), 'date' => null]]
                 : [];
 
             $lastPurchase = null;
@@ -165,7 +322,7 @@ class TallyStockBalanceService
                     continue;
                 }
 
-                $layers[] = ['qty' => $qty, 'value' => $value];
+                $layers[] = ['qty' => $qty, 'value' => $value, 'date' => substr((string) $line->voucher_date, 0, 10)];
 
                 if ($qty > 0) {
                     $lastPurchase = array_key_last($layers);
