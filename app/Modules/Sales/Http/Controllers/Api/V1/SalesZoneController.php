@@ -11,6 +11,7 @@ use App\Modules\Sales\Services\SalesAreaCovers;
 use App\Modules\Sales\Services\SalesZoneAccess;
 use App\Modules\TallySync\Services\TallyCustomerGroups;
 use App\Modules\TallySync\Services\TallyRecoveryReader;
+use App\Modules\TallySync\Services\TallySalesmanMonths;
 use Carbon\Carbon;
 use Closure;
 use Illuminate\Http\JsonResponse;
@@ -21,7 +22,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 /**
- * The zones with their locations: customers, the money received from them in a
+ * The zones with their locations: customers, what they bought and paid in a
  * month, the salesman, and who covers today.
  */
 class SalesZoneController extends Controller
@@ -31,6 +32,7 @@ class SalesZoneController extends Controller
         private readonly TallyCustomerGroups $groups,
         private readonly TallyRecoveryReader $reader,
         private readonly SalesAreaCovers $covers,
+        private readonly TallySalesmanMonths $months,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -41,18 +43,21 @@ class SalesZoneController extends Controller
         $today = today();
 
         $this->groups->load($company);
-        $zones = SalesZone::query()->where('company_name', $company)->orderBy('id')->get();
+        $zones = SalesZone::query()->where('company_name', $company)->get()->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values();
         $areas = SalesArea::query()
             ->ofCompany($company)
             ->withCount(['customers' => fn ($customers) => $customers->current()])
             ->with(['assignments' => fn ($assignments) => $assignments->during($today, $today)])
             ->orderBy('id')
             ->get();
-        $recovery = $this->recovery($company, $month, $areas->pluck('id')->all());
+        $places = $this->covers->places($company, $areas->pluck('id')->all());
+        $sales = $this->sales($company, $month, $places);
+        $recovery = $this->recovery($company, $month, $places);
         $row = fn (SalesArea $area): array => [
             'id' => $area->id,
             'name' => $area->name,
             'customers' => $area->customers_count,
+            'sales' => round($sales[$area->id] ?? 0, 2),
             'recovery' => round($recovery[$area->id] ?? 0, 2),
             'salesman' => $area->assignments->firstWhere('covers_for', null)?->salesman,
             'cover' => $this->cover($area->assignments->firstWhere('covers_for', '!=', null)),
@@ -189,25 +194,50 @@ class SalesZoneController extends Controller
      * What the customers of each location were credited with, whoever
      * collected it, by the location they were in on the day.
      *
-     * @param  list<int>  $areas
+     * @param  Collection<string, Collection<int, SalesAreaCustomer>>  $places
      * @return Collection<int, float>
      */
-    private function recovery(string $company, Carbon $month, array $areas): Collection
+    private function recovery(string $company, Carbon $month, Collection $places): Collection
     {
-        $places = $this->covers->places($company, $areas);
         if ($places->isEmpty()) {
             return collect();
         }
 
         return $this->reader->receipts($company, $month, $month->copy()->endOfMonth())
             ->flatMap(fn (array $receipt): array => array_map(fn (array $line): array => [
-                'area' => $places->get(mb_strtoupper($line['customer']))
-                    ?->first(fn (SalesAreaCustomer $place): bool => SalesAreaCovers::holds($place, $receipt['date']))?->sales_area_id,
+                'area' => $this->areaOn($places, $line['customer'], $receipt['date']),
                 'amount' => $line['amount'],
             ], $receipt['lines']))
             ->whereNotNull('area')
             ->groupBy('area')
             ->map(fn (Collection $lines): float => $lines->sum('amount'));
+    }
+
+    /**
+     * What the customers of each location bought, less returns, by the location
+     * they were in on the day.
+     *
+     * @param  Collection<string, Collection<int, SalesAreaCustomer>>  $places
+     * @return Collection<int, float>
+     */
+    private function sales(string $company, Carbon $month, Collection $places): Collection
+    {
+        if ($places->isEmpty()) {
+            return collect();
+        }
+
+        return $this->months->sold($company, $month, $month->copy()->endOfMonth())
+            ->map(fn (array $row): array => [...$row, 'area' => $this->areaOn($places, $row['customer'], $row['date'])])
+            ->whereNotNull('area')
+            ->groupBy('area')
+            ->map(fn (Collection $rows): float => $rows->sum('amount'));
+    }
+
+    /** @param  Collection<string, Collection<int, SalesAreaCustomer>>  $places */
+    private function areaOn(Collection $places, string $customer, string $date): ?int
+    {
+        return $places->get(mb_strtoupper($customer))
+            ?->first(fn (SalesAreaCustomer $place): bool => SalesAreaCovers::holds($place, $date))?->sales_area_id;
     }
 
     /**

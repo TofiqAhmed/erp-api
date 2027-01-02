@@ -11,7 +11,8 @@ use Illuminate\Support\Facades\DB;
 /**
  * Puts the locations that have no zone in theirs, as in the December 2026
  * sheet, making the zones and locations first when there are none. Locations
- * already in a zone stay where they are, so it can be run again.
+ * already in a zone stay where they are, so it can be run again. Zones made
+ * before they followed the sheet are first put right.
  */
 class AssignSalesZones extends Command
 {
@@ -31,8 +32,10 @@ class AssignSalesZones extends Command
             $this->call('sales:load-zones');
         }
 
+        $this->followSheet($company);
+
         $zones = SalesZone::query()->where('company_name', $company)->pluck('id', 'name');
-        $missing = collect(LoadSalesZones::SHEET)->keys()->map(fn (int $number): string => "Zone $number")->diff($zones->keys());
+        $missing = collect(LoadSalesZones::SHEET)->keys()->diff($zones->keys());
         if ($missing->isNotEmpty()) {
             $this->error('Nothing was assigned. There is no zone named '.$missing->implode(', ').'.');
 
@@ -44,8 +47,8 @@ class AssignSalesZones extends Command
         DB::transaction(function () use ($company, $zones, &$placed, &$left): void {
             $areas = SalesArea::query()->ofCompany($company)->orderBy('id')->lockForUpdate()->get();
 
-            foreach (LoadSalesZones::SHEET as $number => $names) {
-                $zone = $zones["Zone $number"];
+            foreach (LoadSalesZones::SHEET as $zoneName => $names) {
+                $zone = $zones[$zoneName];
                 foreach ($names as $name) {
                     $same = $areas->filter(fn (SalesArea $area): bool => mb_strtolower($area->name) === mb_strtolower($name));
                     if ($same->contains('sales_zone_id', $zone)) {
@@ -54,7 +57,7 @@ class AssignSalesZones extends Command
 
                     $area = $same->firstWhere('sales_zone_id', null);
                     if ($area === null) {
-                        $left[] = "$name (Zone $number)";
+                        $left[] = "$name ($zoneName)";
 
                         continue;
                     }
@@ -70,5 +73,39 @@ class AssignSalesZones extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The sheet's "Zone 1 & 2" was Zone 2 at first, and the locations of its
+     * "Zone 3 & 9" were divided between those two, which gave them a second
+     * salesman. The spare Zone 18 becomes that zone.
+     */
+    private function followSheet(string $company): void
+    {
+        DB::transaction(function () use ($company): void {
+            $zones = SalesZone::query()->where('company_name', $company)->lockForUpdate()->get()->keyBy('name');
+
+            if (! $zones->has('Zone 1 & 2') && $zones->has('Zone 2')) {
+                $zones['Zone 2']->update(['name' => 'Zone 1 & 2']);
+            }
+
+            $old = [['Zone 3', 'GULAIL (Niaz)', 'GULAIL'], ['Zone 3', 'MADAIN FAHAD', 'MADAIN FAHAD'], ['Zone 9', 'WADI MAREEKH (Niaz)', 'WADI MAREEKH'], ['Zone 9', 'SULEMAN CAMP', 'SULEMAN CAMP']];
+            if ($zones->has('Zone 3 & 9') || ! $zones->has('Zone 3') || ! $zones->has('Zone 9')) {
+                return;
+            }
+
+            $spare = $zones->get('Zone 18');
+            if ($spare === null || $spare->areas()->exists()) {
+                $spare = new SalesZone(['company_name' => $company]);
+            }
+            $spare->fill(['name' => 'Zone 3 & 9'])->save();
+
+            foreach ($old as [$zone, $name, $inSheet]) {
+                // Or taken out of it by hand since.
+                SalesArea::query()->ofCompany($company)->where('name', $name)
+                    ->where(fn ($in) => $in->where('sales_zone_id', $zones[$zone]->id)->orWhereNull('sales_zone_id'))
+                    ->update(['sales_zone_id' => $spare->id, 'name' => $inSheet]);
+            }
+        });
     }
 }

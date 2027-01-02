@@ -16,6 +16,7 @@ use Illuminate\Validation\ValidationException;
 /**
  * Writes down whose a location is and which customers are in it. Nothing that
  * counted is removed here: it ends, so the history and earlier commissions stay.
+ * Only customers said to have always been elsewhere are put right for all days.
  */
 class SalesAreaBook
 {
@@ -114,19 +115,26 @@ class SalesAreaBook
     /**
      * Puts customers in a location, or in none. The first time counts for all
      * earlier days too; a move counts from today, unless it puts right what
-     * was entered today.
+     * was entered today. With $always they were there all along: where they
+     * were put before was a mistake, and counts for no day.
      *
      * @param  list<string>  $guids
      */
-    public function place(array $guids, ?SalesArea $area, User $user): void
+    public function place(array $guids, ?SalesArea $area, User $user, bool $always = false): void
     {
-        DB::transaction(function () use ($guids, $area, $user): void {
+        DB::transaction(function () use ($guids, $area, $user, $always): void {
             $rows = SalesAreaCustomer::query()->whereIn('tally_guid', $guids)->lockForUpdate()->get()->groupBy('tally_guid');
 
             foreach ($guids as $guid) {
                 $earlier = $rows->get($guid, collect());
                 $current = $earlier->firstWhere('to_date', null);
 
+                if ($always) {
+                    $earlier->each->delete();
+                    $area?->customers()->create(['tally_guid' => $guid, 'from_date' => null, 'created_by' => $user->id]);
+
+                    continue;
+                }
                 if ($current !== null && $current->sales_area_id === $area?->id) {
                     continue;
                 }

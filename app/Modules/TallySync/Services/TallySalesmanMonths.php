@@ -43,7 +43,40 @@ class TallySalesmanMonths
     }
 
     /**
-     * The same of the days from one date to another.
+     * What every customer bought each day, bills less returns: also those who
+     * are no salesman's.
+     *
+     * @return Collection<int, array{customer: string, date: string, amount: float}> With the customer's name in upper case
+     */
+    public function sold(string $company, CarbonInterface $from, CarbonInterface $to): Collection
+    {
+        $this->groups->load($company);
+
+        return TallyLedgerPosting::query()
+            ->join('tally_vouchers', 'tally_vouchers.id', '=', 'tally_ledger_postings.tally_voucher_id')
+            ->join('tally_sales', 'tally_sales.tally_voucher_id', '=', 'tally_vouchers.id')
+            ->where('tally_ledger_postings.company_name', $company)
+            ->whereIn('tally_ledger_postings.ledger_name', $this->groups->customers())
+            ->whereIn('tally_sales.kind', [TallySale::KIND_SALE, TallySale::KIND_RETURN])
+            ->whereNotIn('tally_vouchers.voucher_type', $this->voucherTypes->offBooks($company))
+            ->where('tally_vouchers.is_cancelled', false)
+            ->where('tally_vouchers.deleted_in_tally', false)
+            ->whereBetween('tally_vouchers.voucher_date', [$from->toDateString(), $to->toDateString()])
+            ->toBase()
+            ->groupBy('tally_ledger_postings.ledger_name', 'tally_vouchers.voucher_date')
+            ->selectRaw('tally_ledger_postings.ledger_name as ledger_name, tally_vouchers.voucher_date as day')
+            // What the customer owes is negative in Tally.
+            ->selectRaw('-sum(tally_ledger_postings.amount) as amount')
+            ->get()
+            ->map(fn (object $row): array => [
+                'customer' => mb_strtoupper($row->ledger_name),
+                'date' => substr((string) $row->day, 0, 10),
+                'amount' => (float) $row->amount,
+            ]);
+    }
+
+    /**
+     * As customers(), of the days from one date to another.
      *
      * @return Collection<int, array{customer: string, salesman: string, sales: float, returns: float, net_sales: float, recovery: float}>
      */
