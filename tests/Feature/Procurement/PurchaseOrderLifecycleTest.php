@@ -149,7 +149,7 @@ class PurchaseOrderLifecycleTest extends TestCase
 
     public function test_documents_are_uploaded_into_a_category(): void
     {
-        Storage::fake('public');
+        Storage::fake('local');
         Sanctum::actingAs($this->officer);
 
         $poId = $this->postJson('/api/v1/purchase-orders', $this->poPayload())->json('data.id');
@@ -167,7 +167,7 @@ class PurchaseOrderLifecycleTest extends TestCase
 
     public function test_document_upload_requires_a_valid_category(): void
     {
-        Storage::fake('public');
+        Storage::fake('local');
         Sanctum::actingAs($this->officer);
 
         $poId = $this->postJson('/api/v1/purchase-orders', $this->poPayload())->json('data.id');

@@ -16,6 +16,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 
 class EmployeeController extends Controller
@@ -197,7 +198,7 @@ class EmployeeController extends Controller
 
         $data = $request->validate([
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email'), Rule::unique('hr_employees', 'email')->ignore($employee)],
-            'password' => ['required', 'string', 'min:8', 'max:255'],
+            'password' => ['required', 'string', 'max:255', Password::min(8)->letters()->numbers()],
             'role' => ['required', 'string', 'exists:roles,name', Rule::notIn($request->user()->rolesNotAssignable())],
         ]);
 

@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 
 class StoreUserRequest extends FormRequest
 {
@@ -34,7 +35,7 @@ class StoreUserRequest extends FormRequest
             ],
             // The employee this login is for; they must not have one already.
             'employee_id' => ['nullable', 'integer', Rule::exists('hr_employees', 'id')->whereNull('user_id')->whereNull('deleted_at')],
-            'password' => ['required', 'string', 'min:8'],
+            'password' => ['required', 'string', Password::min(8)->letters()->numbers()],
             'employee_code' => ['nullable', 'string', 'max:255'],
             'company_id' => ['nullable', 'integer', 'exists:companies,id'],
             'branch_id' => ['nullable', 'integer', 'exists:branches,id'],

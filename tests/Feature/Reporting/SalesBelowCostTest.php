@@ -14,7 +14,7 @@ class SalesBelowCostTest extends TestCase
 
     private const URL = '/api/v1/reports/sales/below-cost?from=2026-11-01&to=2026-11-30';
 
-    private const BOTH = ['reports.sales', 'reports.inventory'];
+    private const BOTH = ['reports.sales', 'reports.below-cost'];
 
     protected function setUp(): void
     {

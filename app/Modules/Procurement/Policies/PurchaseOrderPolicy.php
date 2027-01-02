@@ -8,9 +8,6 @@ use App\Modules\Procurement\Models\PurchaseOrder;
 
 class PurchaseOrderPolicy
 {
-    /** Roles that may still change an order after it has left draft. */
-    private const LATE_EDIT_ROLES = ['Super Admin', 'CEO', 'Branch Manager'];
-
     public function __construct(private readonly ScopeResolver $scopeResolver) {}
 
     /**
@@ -40,7 +37,8 @@ class PurchaseOrderPolicy
     /**
      * Determine whether the user can update the model. Drafts are edited by
      * whoever prepares orders, and orders waiting for approval by those with
-     * the permission for it. The late edit roles may edit until completion.
+     * the permission for it. Whoever may edit an approved order may edit it at
+     * every stage until it is completed.
      */
     public function update(User $user, PurchaseOrder $purchaseOrder): bool
     {
@@ -48,7 +46,7 @@ class PurchaseOrderPolicy
             return false;
         }
 
-        return $user->hasAnyRole(self::LATE_EDIT_ROLES)
+        return $user->can('purchase-orders.edit-approved')
             || ($purchaseOrder->status === 'DRAFT'
                 && ($user->can('purchase-orders.create') || $user->can('purchase-orders.manage')))
             || ($purchaseOrder->status === 'PENDING_APPROVAL' && $user->can('purchase-orders.edit-pending'));

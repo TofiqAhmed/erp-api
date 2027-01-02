@@ -25,7 +25,7 @@ class DocumentUploadOptimizer
      *
      * @return array{path: string, mime_type: string, size: int, original_name: string}
      */
-    public function store(UploadedFile $file, string $directory, string $disk = 'public'): array
+    public function store(UploadedFile $file, string $directory, string $disk = 'local'): array
     {
         $originalName = $file->getClientOriginalName();
         $mimeType = $file->getMimeType();

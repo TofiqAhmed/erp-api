@@ -193,4 +193,28 @@ class UserManagementTest extends TestCase
         $this->putJson("/api/v1/users/{$id}", ['roles' => ['Super Admin']])->assertUnprocessable();
         $this->putJson("/api/v1/users/{$id}", ['name' => 'Sara'])->assertOk()->assertJsonPath('data.roles', ['Inventory Counter']);
     }
+
+    public function test_a_user_manager_cannot_change_their_own_role_or_access(): void
+    {
+        $manager = $this->userManager($this->jeddah);
+        $manager->assignRole('Data Entry Operator');
+        Sanctum::actingAs($manager);
+        $url = "/api/v1/users/{$manager->id}";
+        $scope = ['scope_type' => 'branch', 'scope_id' => $this->jeddah->id];
+
+        $this->putJson($url, ['roles' => ['Branch Manager']])->assertForbidden();
+        $this->putJson($url, ['roles' => ['Data Entry Operator', 'Branch Manager']])->assertForbidden();
+        $this->assertSame(['Data Entry Operator'], $manager->fresh()->getRoleNames()->all());
+
+        // The form sends everything; what stays the same is no change.
+        $this->putJson($url, ['name' => 'New Name', 'roles' => ['Data Entry Operator'], 'branch_id' => $this->jeddah->id, 'org_scope' => $scope])->assertOk();
+        $this->assertSame('New Name', $manager->fresh()->name);
+    }
+
+    public function test_a_page_cannot_be_asked_for_without_end(): void
+    {
+        Sanctum::actingAs($this->userManager());
+
+        $this->getJson('/api/v1/users?per_page=999999999')->assertOk()->assertJsonPath('meta.per_page', 5000);
+    }
 }

@@ -146,6 +146,7 @@ class UserController extends Controller
     {
         $data = $request->validated();
         $this->ensureScopeIsAllowed($request, $data);
+        $this->ensureOwnRightsAreKept($request, $user, $data);
 
         $user->fill(collect($data)->only(['name', 'email', 'employee_code', 'company_id', 'branch_id', 'is_active'])->all());
 
@@ -204,6 +205,31 @@ class UserController extends Controller
             403,
             'You can only place a user in your own branches.'
         );
+    }
+
+    /**
+     * Nobody but a Super Admin widens their own rights: someone who may manage
+     * users could otherwise give themselves any role.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function ensureOwnRightsAreKept(Request $request, User $user, array $data): void
+    {
+        if (! $request->user()->is($user) || $user->isSuperAdmin()) {
+            return;
+        }
+
+        $scope = fn (?string $type, mixed $id): string => $type.':'.($type === 'global' ? '' : (int) $id);
+        $current = $user->orgScopeAssignments()->get();
+
+        $changed = ((isset($data['roles']) || isset($data['role']))
+                && collect($this->rolesFrom($data))->sort()->values()->all() !== $user->getRoleNames()->sort()->values()->all())
+            || (array_key_exists('branch_id', $data) && (int) $data['branch_id'] !== (int) $user->branch_id)
+            || (isset($data['org_scope'])
+                && $current->map(fn (OrgScopeAssignment $row) => $scope($row->scope_type, $row->scope_id))->all()
+                    !== [$scope($data['org_scope']['scope_type'], $data['org_scope']['scope_id'] ?? null)]);
+
+        abort_if($changed, 403, 'Only a Super Admin can change your own role, branch or access.');
     }
 
     /**

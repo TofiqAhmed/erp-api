@@ -7,9 +7,11 @@ use App\Modules\Access\Models\OrgScopeAssignment;
 use App\Modules\Organization\Models\Branch;
 use App\Modules\Organization\Models\Company;
 use App\Modules\Organization\Models\Country;
+use App\Modules\Organization\Models\Currency;
 use App\Modules\Organization\Models\Region;
 use App\Modules\Procurement\Models\Product;
 use App\Modules\Procurement\Models\ProductCategory;
+use App\Modules\Procurement\Models\PurchaseOrder;
 use App\Modules\Procurement\Models\Supplier;
 use App\Modules\Procurement\Models\UnitOfMeasure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -241,5 +243,26 @@ class ShipmentLifecycleTest extends TestCase
 
         Sanctum::actingAs($this->logisticsOfficer);
         $this->getJson("/api/v1/shipments/{$shipmentId}")->assertNotFound();
+    }
+
+    public function test_a_shipment_stays_within_ones_own_branches(): void
+    {
+        $other = Branch::create([...$this->jeddah->only(['company_id', 'country_id', 'type']), 'name' => 'Elsewhere', 'code' => 'ELS']);
+        $currency = Currency::firstOrCreate(['code' => 'USD'], ['name' => 'US Dollar', 'symbol' => '$']);
+        $order = PurchaseOrder::create([
+            'po_number' => 'PO-ELS', 'company_id' => $other->company_id, 'branch_id' => $other->id, 'supplier_id' => $this->supplier->id,
+            'order_date' => '2026-09-01', 'currency_id' => $currency->id, 'exchange_rate_to_sar' => 3.75, 'pi_amount' => 1000,
+            'total_sar_amount' => 3750, 'payment_type' => 'CREDIT', 'status' => 'APPROVED', 'created_by' => $this->logisticsOfficer->id,
+        ]);
+        $line = $order->items()->create(['product_id' => $this->product->id, 'qty' => 5000, 'uom_id' => $this->product->default_uom_id, 'price_per_unit' => 1, 'price_basis' => 'PER_BAG', 'currency_id' => $currency->id, 'line_amount' => 5000]);
+
+        Sanctum::actingAs($this->logisticsOfficer);
+        $id = $this->postJson('/api/v1/shipments', $this->shipmentPayload())->assertCreated()->json('data.id');
+        $this->putJson("/api/v1/shipments/{$id}", ['branch_id' => $other->id])->assertJsonValidationErrors('branch_id');
+
+        $payload = $this->shipmentPayload();
+        $payload['items'][0]['purchase_order_item_id'] = $line->id;
+        $this->postJson('/api/v1/shipments', $payload)->assertJsonValidationErrors('items');
+        $this->putJson("/api/v1/shipments/{$id}", ['items' => $payload['items'], 'containers' => $payload['containers']])->assertJsonValidationErrors('items');
     }
 }

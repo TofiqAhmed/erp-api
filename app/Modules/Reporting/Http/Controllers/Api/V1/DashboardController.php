@@ -19,6 +19,8 @@ class DashboardController extends Controller
     public function summary(Request $request): JsonResponse
     {
         $user = $request->user();
+        abort_unless($user->canAny(['reports.view', 'purchase-orders.view']), 403);
+
         $branchIds = $this->scopeResolver->accessibleBranchIds($user);
 
         // PurchaseOrder/Shipment carry HasOrgScope, so every query below is

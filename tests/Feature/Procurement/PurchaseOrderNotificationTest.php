@@ -199,5 +199,14 @@ class PurchaseOrderNotificationTest extends TestCase
         $this->act($this->manager, 'approve');
         Sanctum::actingAs($this->officer->fresh());
         $this->putJson($url, ['notes' => 'Too late'])->assertForbidden();
+
+        // After approval there is a permission of its own, until completion.
+        $this->officer->givePermissionTo('purchase-orders.edit-approved');
+        Sanctum::actingAs($this->officer->fresh());
+        $this->putJson($url, ['notes' => 'After approval'])->assertOk()
+            ->assertJsonPath('data.status', 'APPROVED')->assertJsonPath('data.notes', 'After approval');
+
+        $this->order->update(['status' => 'COMPLETED']);
+        $this->putJson($url, ['notes' => 'Completed'])->assertForbidden();
     }
 }

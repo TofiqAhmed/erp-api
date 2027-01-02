@@ -62,6 +62,6 @@ class TransactionalDataResetter
             ->whereIn('subject_type', [PurchaseOrder::class, Shipment::class, Product::class])
             ->delete();
 
-        Storage::disk('public')->deleteDirectory('purchase-order-documents');
+        Storage::disk('local')->deleteDirectory('purchase-order-documents');
     }
 }
