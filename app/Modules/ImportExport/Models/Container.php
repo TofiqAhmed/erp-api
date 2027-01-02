@@ -46,6 +46,14 @@ class Container extends Model
     }
 
     /**
+     * Older containers have a quantity only; of one that came empty, only the date tells.
+     */
+    public function isOffloaded(): bool
+    {
+        return $this->unloaded_at !== null || $this->qty_offloaded > 0;
+    }
+
+    /**
      * Matches the Excel sheet's "Balance = No of Container − Off Load".
      */
     protected function balance(): Attribute

@@ -143,16 +143,52 @@ class ShipmentLifecycleTest extends TestCase
             ->assertJsonPath('data.containers.0.status', 'PARTIAL');
     }
 
-    public function test_container_quantities_must_add_up_to_the_item_qty(): void
+    public function test_containers_can_hold_more_or_less_than_the_item_qty(): void
     {
         Sanctum::actingAs($this->logisticsOfficer);
 
-        $payload = $this->shipmentPayload();
-        array_pop($payload['containers']);
+        foreach (['1300.000' => 1300, '1200.000' => 1200] as $declared => $qty) {
+            $payload = $this->shipmentPayload();
+            $payload['bl_number'] = "BL-{$qty}";
+            $payload['containers'][0]['items'][0]['qty'] = $qty;
 
-        $this->postJson('/api/v1/shipments', $payload)
-            ->assertUnprocessable()
-            ->assertJsonValidationErrors('containers');
+            $id = $this->postJson('/api/v1/shipments', $payload)
+                ->assertCreated()
+                ->assertJsonPath('data.containers.0.qty_declared', $declared)
+                ->assertJsonPath('data.items.0.qty', '5000.000')
+                ->json('data.id');
+            $this->putJson("/api/v1/shipments/{$id}", $payload)->assertOk();
+        }
+    }
+
+    public function test_containers_hold_nothing_that_is_not_on_the_shipment(): void
+    {
+        Sanctum::actingAs($this->logisticsOfficer);
+        $payload = $this->shipmentPayload();
+        $payload['containers'][0]['items'][] = ['product_id' => Product::create(['category_id' => $this->product->category_id, 'sku' => 'OTHER', 'name' => 'Other', 'default_uom_id' => $this->product->default_uom_id])->id, 'qty' => 5];
+
+        $this->postJson('/api/v1/shipments', $payload)->assertUnprocessable()->assertJsonValidationErrors('containers');
+    }
+
+    public function test_changing_an_offload_needs_its_own_permission(): void
+    {
+        Sanctum::actingAs($this->logisticsOfficer);
+        $payload = $this->shipmentPayload();
+        $payload['containers'] = [$payload['containers'][0]];
+        $shipment = $this->postJson('/api/v1/shipments', $payload)->json('data');
+        $url = "/api/v1/shipments/{$shipment['id']}/containers/{$shipment['containers'][0]['id']}/offload";
+
+        $this->postJson($url)->assertOk()->assertJsonPath('data.status', 'COMPLETE');
+        $this->postJson($url, ['qty_offloaded' => 1200])->assertForbidden();
+
+        // Also once the whole shipment is complete, and without shipments.manage.
+        $editor = User::factory()->create(['branch_id' => $this->jeddah->id]);
+        $editor->givePermissionTo(Permission::findOrCreate('shipments.edit-offload', 'web'));
+        OrgScopeAssignment::create(['user_id' => $editor->id, 'scope_type' => 'branch', 'scope_id' => $this->jeddah->id]);
+        Sanctum::actingAs($editor);
+        $this->postJson($url, ['qty_offloaded' => 1200])->assertOk()
+            ->assertJsonPath('data.status', 'PARTIALLY_UNLOADED')
+            ->assertJsonPath('data.containers.0.qty_offloaded', '1200.000');
     }
 
     public function test_offloading_some_containers_marks_shipment_partially_unloaded(): void
