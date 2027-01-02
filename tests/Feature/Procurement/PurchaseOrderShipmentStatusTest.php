@@ -64,6 +64,7 @@ class PurchaseOrderShipmentStatusTest extends TestCase
         $officerRole->givePermissionTo(Permission::findOrCreate('purchase-orders.view', 'web'));
 
         $managerRole = Role::findOrCreate('Branch Manager', 'web');
+        $managerRole->givePermissionTo(Permission::findOrCreate('purchase-orders.edit-approved', 'web'));
         $managerRole->givePermissionTo(Permission::findOrCreate('purchase-orders.approve', 'web'));
         $managerRole->givePermissionTo(Permission::findOrCreate('purchase-orders.view', 'web'));
 

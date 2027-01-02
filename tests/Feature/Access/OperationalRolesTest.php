@@ -28,9 +28,9 @@ class OperationalRolesTest extends TestCase
     public static function roles(): array
     {
         return [
-            'Sales & Marketing Manager' => ['Sales & Marketing Manager', ['products.view', 'reports.view', 'reports.orders', 'reports.sales', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers']],
-            'Sales Invoicing Officer' => ['Sales Invoicing Officer', ['shipments.view', 'reports.view', 'reports.orders', 'reports.sales', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers']],
-            'Cash Officer' => ['Cash Officer', ['purchase-orders.view', 'reports.view', 'reports.orders', 'reports.sales', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers']],
+            'Sales & Marketing Manager' => ['Sales & Marketing Manager', ['products.view', 'reports.view', 'reports.orders', 'reports.sales', 'reports.below-cost', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers']],
+            'Sales Invoicing Officer' => ['Sales Invoicing Officer', ['shipments.view', 'reports.view', 'reports.orders', 'reports.sales', 'reports.below-cost', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers']],
+            'Cash Officer' => ['Cash Officer', ['purchase-orders.view', 'reports.view', 'reports.orders', 'reports.sales', 'reports.below-cost', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers']],
             'Warehouse Staff' => ['Warehouse Staff', ['inventory.view', 'inventory.receive']],
             'Driver' => ['Driver', ['shipments.view']],
             'Data Entry Operator' => ['Data Entry Operator', ['suppliers.view', 'products.view', 'purchase-orders.view', 'purchase-orders.create', 'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive', 'quotes.view', 'quotes.manage']],

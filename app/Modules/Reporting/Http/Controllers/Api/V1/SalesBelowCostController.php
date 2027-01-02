@@ -36,8 +36,8 @@ class SalesBelowCostController extends Controller
 
     public function __invoke(Request $request): JsonResponse
     {
-        // What goods cost is for those who may see what the stock is worth.
-        abort_unless($request->user()->can('reports.sales') && $request->user()->can('reports.inventory'), 403);
+        // It shows what goods cost, so the sales report alone does not open it.
+        abort_unless($request->user()->can('reports.sales') && $request->user()->can('reports.below-cost'), 403);
 
         $filters = $request->validate([
             'from' => ['required', 'date'],

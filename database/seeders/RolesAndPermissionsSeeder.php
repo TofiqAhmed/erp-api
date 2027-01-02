@@ -17,10 +17,10 @@ class RolesAndPermissionsSeeder extends Seeder
         'organization' => ['manage-companies', 'manage-branches', 'manage-departments', 'manage-users', 'manage-roles', 'manage-currencies'],
         'suppliers' => ['view', 'manage'],
         'products' => ['view', 'manage'],
-        'purchase-orders' => ['view', 'create', 'edit-pending', 'manage', 'approve', 'plan-payments'],
+        'purchase-orders' => ['view', 'create', 'edit-pending', 'edit-approved', 'manage', 'approve', 'plan-payments'],
         'shipments' => ['view', 'manage', 'edit-offload'],
         'inventory' => ['view', 'receive'],
-        'reports' => ['view', 'orders', 'sales', 'recovery', 'inventory', 'payments', 'suppliers', 'bills-payable', 'employee-documents', 'stock-count', 'tally-sync'],
+        'reports' => ['view', 'orders', 'sales', 'below-cost', 'recovery', 'inventory', 'payments', 'suppliers', 'bills-payable', 'employee-documents', 'stock-count', 'tally-sync'],
         'quotes' => ['view', 'manage'],
         'sales-zones' => ['view', 'manage', 'assign', 'delete-covers'],
         'employees' => ['view', 'create', 'edit', 'delete'],
@@ -36,7 +36,7 @@ class RolesAndPermissionsSeeder extends Seeder
      * @var list<string>
      */
     private const REPORT_PERMISSIONS = [
-        'reports.orders', 'reports.sales', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers',
+        'reports.orders', 'reports.sales', 'reports.below-cost', 'reports.recovery', 'reports.inventory', 'reports.payments', 'reports.suppliers',
     ];
 
     /**
@@ -50,7 +50,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'organization.manage-branches', 'organization.manage-departments', 'organization.manage-users',
             'organization.manage-currencies',
             'suppliers.view', 'suppliers.manage', 'products.view', 'products.manage',
-            'purchase-orders.view', 'purchase-orders.create', 'purchase-orders.manage', 'purchase-orders.approve',
+            'purchase-orders.view', 'purchase-orders.create', 'purchase-orders.edit-approved', 'purchase-orders.manage', 'purchase-orders.approve',
             'shipments.view', 'shipments.manage', 'inventory.view', 'inventory.receive', 'reports.view', ...self::REPORT_PERMISSIONS, 'reports.bills-payable',
             'quotes.view', 'quotes.manage', 'employees.view', 'employees.create', 'employees.edit', 'employees.delete',
             'reports.employee-documents',
@@ -70,7 +70,7 @@ class RolesAndPermissionsSeeder extends Seeder
             'stock-counts.view', 'reports.stock-count', 'stock-counts.manage',
         ],
         'Branch Manager' => [
-            'suppliers.view', 'products.view', 'purchase-orders.view',
+            'suppliers.view', 'products.view', 'purchase-orders.view', 'purchase-orders.edit-approved',
             'purchase-orders.approve', 'shipments.view', 'inventory.view', 'reports.view', ...self::REPORT_PERMISSIONS, 'reports.bills-payable',
             'quotes.view', 'quotes.manage', 'stock-counts.view', 'reports.stock-count', 'stock-counts.manage',
         ],
