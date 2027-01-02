@@ -13,7 +13,7 @@ class OffloadContainerRequest extends FormRequest
      */
     public function authorize(): bool
     {
-        return $this->user()->can('offload', $this->route('shipment'));
+        return $this->user()->can('offload', [$this->route('shipment'), $this->route('container')]);
     }
 
     /**

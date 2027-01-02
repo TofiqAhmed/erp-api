@@ -4,6 +4,7 @@ namespace App\Modules\ImportExport\Policies;
 
 use App\Models\User;
 use App\Modules\Access\Services\ScopeResolver;
+use App\Modules\ImportExport\Models\Container;
 use App\Modules\ImportExport\Models\Shipment;
 
 class ShipmentPolicy
@@ -55,13 +56,16 @@ class ShipmentPolicy
     }
 
     /**
-     * Determine whether the user can record a container offload on this shipment.
+     * Determine whether the user can record a container's offload, or change it
+     * once recorded, which has a permission of its own and no end.
      */
-    public function offload(User $user, Shipment $shipment): bool
+    public function offload(User $user, Shipment $shipment, Container $container): bool
     {
-        return $shipment->status !== 'COMPLETE'
-            && $user->can('shipments.manage')
-            && $this->withinScope($user, $shipment);
+        $allowed = $container->isOffloaded()
+            ? $user->can('shipments.edit-offload')
+            : $shipment->status !== 'COMPLETE' && $user->can('shipments.manage');
+
+        return $allowed && $this->withinScope($user, $shipment);
     }
 
     private function withinScope(User $user, Shipment $shipment): bool
