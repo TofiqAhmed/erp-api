@@ -14,11 +14,14 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class PurchaseOrderDocumentController extends Controller
 {
+    /** Private: nothing on it can be opened by its web address. */
+    private const DISK = 'local';
+
     public function __construct(private DocumentUploadOptimizer $optimizer) {}
 
     public function store(StorePurchaseOrderDocumentRequest $request, PurchaseOrder $purchaseOrder): JsonResponse
     {
-        $stored = $this->optimizer->store($request->file('file'), "purchase-order-documents/{$purchaseOrder->id}");
+        $stored = $this->optimizer->store($request->file('file'), "purchase-order-documents/{$purchaseOrder->id}", self::DISK);
 
         $document = $purchaseOrder->documents()->create([
             ...$stored,
@@ -39,7 +42,7 @@ class PurchaseOrderDocumentController extends Controller
         abort_unless($document->purchase_order_id === $purchaseOrder->id, 404);
         $this->authorize('view', $purchaseOrder);
 
-        $disk = Storage::disk('public');
+        $disk = Storage::disk(self::DISK);
         abort_unless($disk->exists($document->path), 404);
 
         return $disk->download($document->path, $document->original_name, ['Content-Type' => $document->mime_type]);
@@ -50,7 +53,7 @@ class PurchaseOrderDocumentController extends Controller
         abort_unless($document->purchase_order_id === $purchaseOrder->id, 404);
         $this->authorize('manageDocuments', $purchaseOrder);
 
-        Storage::disk('public')->delete($document->path);
+        Storage::disk(self::DISK)->delete($document->path);
         $document->delete();
 
         return response()->json(status: 204);

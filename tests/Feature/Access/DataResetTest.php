@@ -2,11 +2,11 @@
 
 namespace Tests\Feature\Access;
 
-use App\Modules\Procurement\Models\Product;
-use App\Modules\Procurement\Models\ProductCategory;
+use App\Models\User;
 use App\Modules\Procurement\Models\Supplier;
 use App\Modules\Procurement\Models\UnitOfMeasure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -18,38 +18,29 @@ class DataResetTest extends TestCase
     {
         parent::setUp();
 
-        Storage::fake('public');
+        Storage::fake('local');
+        Supplier::create(['code' => 'SUP-TEST', 'name' => 'Test Supplier']);
+        UnitOfMeasure::create(['code' => 'BAG', 'name' => 'Bag']);
+        DB::table('document_number_counters')->delete();
+        User::factory()->create();
+        Storage::disk('local')->put('purchase-order-documents/1/a.pdf', 'x');
+    }
+
+    public function test_the_command_empties_the_data_after_asking(): void
+    {
+        $this->artisan('data:reset-transactions')->expectsConfirmation('Are you sure you want to run this command?', 'no')->assertFailed();
+        Storage::disk('local')->assertExists('purchase-order-documents/1/a.pdf');
+
+        $this->artisan('data:reset-transactions', ['--force' => true])->assertSuccessful();
+        Storage::disk('local')->assertMissing('purchase-order-documents/1/a.pdf');
+        $this->assertDatabaseCount('suppliers', 1);
+        $this->assertDatabaseCount('users', 1);
+    }
+
+    public function test_no_web_address_deletes_data(): void
+    {
         config(['app.data_reset_key' => 'test-key']);
 
-        $uom = UnitOfMeasure::create(['code' => 'BAG', 'name' => 'Bag']);
-        $category = ProductCategory::create(['code' => 'LENTILS', 'name' => 'Lentils']);
-        Product::create(['category_id' => $category->id, 'sku' => 'LENT-TEST', 'name' => 'Test Dal', 'default_uom_id' => $uom->id]);
-        Supplier::create(['code' => 'SUP-TEST', 'name' => 'Test Supplier']);
-    }
-
-    public function test_url_with_the_key_resets_data_and_keeps_set_up_data(): void
-    {
-        $this->get('/api/v1/system/reset-data?key=test-key')->assertOk();
-
-        $this->assertDatabaseCount('products', 0);
-        $this->assertDatabaseCount('suppliers', 1);
-        $this->assertDatabaseCount('product_categories', 1);
-    }
-
-    public function test_url_without_the_right_key_is_not_found(): void
-    {
-        $this->get('/api/v1/system/reset-data')->assertNotFound();
-        $this->get('/api/v1/system/reset-data?key=wrong')->assertNotFound();
-
-        $this->assertDatabaseCount('products', 1);
-    }
-
-    public function test_url_is_disabled_when_no_key_is_configured(): void
-    {
-        config(['app.data_reset_key' => null]);
-
-        $this->get('/api/v1/system/reset-data?key=')->assertNotFound();
-
-        $this->assertDatabaseCount('products', 1);
+        $this->getJson('/api/v1/system/reset-data?key=test-key')->assertNotFound();
     }
 }

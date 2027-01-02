@@ -61,11 +61,15 @@ class LoginTest extends TestCase
     public function test_user_can_change_their_own_password_but_not_name_or_email(): void
     {
         $user = User::factory()->create(['name' => 'Old Name', 'email' => 'old@example.test']);
-        Sanctum::actingAs($user);
+        $this->actingAs($user, 'web');
+
+        $this->putJson('/api/v1/profile', ['current_password' => 'wrong', 'password' => 'NewSecret#123', 'password_confirmation' => 'NewSecret#123'])
+            ->assertUnprocessable()->assertJsonValidationErrors('current_password');
 
         $this->putJson('/api/v1/profile', [
             'name' => 'New Name',
             'email' => 'new@example.test',
+            'current_password' => 'password',
             'password' => 'NewSecret#123',
             'password_confirmation' => 'NewSecret#123',
         ])->assertOk()
@@ -76,6 +80,25 @@ class LoginTest extends TestCase
         $this->assertSame('Old Name', $user->name);
         $this->assertSame('old@example.test', $user->email);
         $this->assertTrue(Hash::check('NewSecret#123', $user->password));
+    }
+
+    public function test_one_address_cannot_try_passwords_on_many_accounts(): void
+    {
+        foreach (range(1, 30) as $i) {
+            $this->withHeader('Referer', config('app.url'))
+                ->postJson('/api/v1/login', ['email' => "user{$i}@example.test", 'password' => 'Secret123'])->assertJsonValidationErrors('email');
+        }
+
+        User::factory()->create(['email' => 'real@example.test']);
+        $message = $this->withHeader('Referer', config('app.url'))
+            ->postJson('/api/v1/login', ['email' => 'real@example.test', 'password' => 'password'])->assertUnprocessable()->json('errors.email.0');
+        $this->assertStringContainsString('Too many login attempts', $message);
+    }
+
+    public function test_responses_carry_the_security_headers(): void
+    {
+        $this->getJson('/api/v1/me')->assertUnauthorized()
+            ->assertHeader('X-Content-Type-Options', 'nosniff')->assertHeader('X-Frame-Options', 'DENY');
     }
 
     public function test_changing_password_requires_a_strong_confirmed_password(): void

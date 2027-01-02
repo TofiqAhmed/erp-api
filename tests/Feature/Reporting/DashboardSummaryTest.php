@@ -92,6 +92,7 @@ class DashboardSummaryTest extends TestCase
     public function test_global_scoped_user_sees_all_branches_kpis(): void
     {
         $user = User::factory()->create();
+        $user->givePermissionTo(Permission::findOrCreate('reports.view', 'web'));
         OrgScopeAssignment::create(['user_id' => $user->id, 'scope_type' => 'global']);
 
         Sanctum::actingAs($user);
@@ -104,6 +105,7 @@ class DashboardSummaryTest extends TestCase
     public function test_summary_includes_monthly_totals_and_recent_activity(): void
     {
         $user = User::factory()->create();
+        $user->givePermissionTo(Permission::findOrCreate('reports.view', 'web'));
         OrgScopeAssignment::create(['user_id' => $user->id, 'scope_type' => 'global']);
 
         Sanctum::actingAs($user);
@@ -148,6 +150,7 @@ class DashboardSummaryTest extends TestCase
         $makeApproved($usBranch, $usd, 500);
 
         $user = User::factory()->create();
+        $user->givePermissionTo(Permission::findOrCreate('reports.view', 'web'));
         OrgScopeAssignment::create(['user_id' => $user->id, 'scope_type' => 'global']);
         Sanctum::actingAs($user);
 
@@ -178,5 +181,12 @@ class DashboardSummaryTest extends TestCase
         // Riyadh's PO must never surface in a Jeddah-scoped activity feed.
         $riyadhPo = PurchaseOrder::withoutGlobalScopes()->where('branch_id', $this->riyadh->id)->first();
         $this->assertFalse(collect($activity)->contains('subject_label', $riyadhPo->po_number));
+    }
+
+    public function test_someone_without_reports_or_orders_cannot_see_it(): void
+    {
+        Sanctum::actingAs(User::factory()->create());
+
+        $this->getJson('/api/v1/dashboard/summary')->assertForbidden();
     }
 }

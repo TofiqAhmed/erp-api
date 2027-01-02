@@ -8,6 +8,7 @@ use App\Modules\Hr\Models\Employee;
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 
 class SaveEmployeeRequest extends FormRequest
 {
@@ -94,7 +95,7 @@ class SaveEmployeeRequest extends FormRequest
                 Rule::when(in_array($status, ['active', 'on_leave'], true), ['after:today']),
             ],
             'create_login' => ['sometimes', 'boolean'],
-            'password' => [Rule::requiredIf($createLogin), 'nullable', 'string', 'min:8', 'max:255'],
+            'password' => [Rule::requiredIf($createLogin), 'nullable', 'string', 'max:255', Password::min(8)->letters()->numbers()],
             'role' => [Rule::requiredIf($createLogin), 'nullable', 'string', 'exists:roles,name', Rule::notIn($this->user()->rolesNotAssignable())],
             // Always filled in by the form; left as it is when not sent.
             'basic_salary' => ['sometimes', 'required', 'numeric', 'min:0', 'max:9999999999'],

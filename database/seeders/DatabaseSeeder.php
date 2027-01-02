@@ -25,6 +25,11 @@ class DatabaseSeeder extends Seeder
         $this->call(ApprovalWorkflowSeeder::class);
         $this->call(WarehouseSeeder::class);
 
+        // The demo logins below all have the same well-known password.
+        if (app()->isProduction()) {
+            return;
+        }
+
         $middleEast = Region::where('code', 'MEA')->firstOrFail();
         $ksaCompany = Company::where('name', 'Reham Food KSA')->firstOrFail();
         $jeddah = Branch::where('code', 'KSA-JED')->firstOrFail();

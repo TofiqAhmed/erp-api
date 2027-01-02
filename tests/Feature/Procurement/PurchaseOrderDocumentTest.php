@@ -33,6 +33,7 @@ class PurchaseOrderDocumentTest extends TestCase
     {
         parent::setUp();
         Storage::fake('public');
+        Storage::fake('local');
 
         $region = Region::create(['code' => 'MEA', 'name' => 'Middle East']);
         $country = Country::create(['iso2' => 'SA', 'iso3' => 'SAU', 'name' => 'Saudi Arabia', 'region_id' => $region->id]);
@@ -70,7 +71,10 @@ class PurchaseOrderDocumentTest extends TestCase
 
     public function test_an_uploaded_document_can_be_opened_through_the_api(): void
     {
-        $response = $this->get($this->upload())->assertOk()->assertDownload('proforma.pdf');
+        $url = $this->upload();
+        $this->assertSame([], Storage::disk('public')->allFiles());
+
+        $response = $this->get($url)->assertOk()->assertDownload('proforma.pdf');
 
         $this->assertStringContainsString('application/pdf', $response->headers->get('Content-Type'));
         $this->assertSame("%PDF-1.4\nproforma", $response->streamedContent());
@@ -101,7 +105,7 @@ class PurchaseOrderDocumentTest extends TestCase
     public function test_a_file_missing_from_the_disk_is_not_found(): void
     {
         $url = $this->upload();
-        Storage::disk('public')->delete(PurchaseOrderDocument::query()->sole()->path);
+        Storage::disk('local')->delete(PurchaseOrderDocument::query()->sole()->path);
 
         $this->getJson($url)->assertNotFound();
     }

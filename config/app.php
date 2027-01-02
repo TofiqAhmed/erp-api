@@ -26,8 +26,6 @@ return [
     |
     */
 
-    'data_reset_key' => env('DATA_RESET_KEY'),
-
     'env' => env('APP_ENV', 'production'),
 
     /*

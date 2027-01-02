@@ -21,15 +21,26 @@ use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
 {
+    /** Wrong passwords one address may send in ten minutes, over all accounts. */
+    private const FAILURES_PER_ADDRESS = 30;
+
     public function login(LoginRequest $request, ScopeResolver $scopeResolver, LoginRecorder $recorder): JsonResponse
     {
         $throttleKey = Str::lower($request->string('email')).'|'.$request->ip();
 
-        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
+        // Trying one password on many accounts never fills the first counter.
+        $addressKey = 'login-failures|'.$request->ip();
+        $lockedKey = match (true) {
+            RateLimiter::tooManyAttempts($throttleKey, 5) => $throttleKey,
+            RateLimiter::tooManyAttempts($addressKey, self::FAILURES_PER_ADDRESS) => $addressKey,
+            default => null,
+        };
+
+        if ($lockedKey !== null) {
             event(new Lockout($request));
             $recorder->record($request, LoginEvent::LOCKED, email: $request->string('email')->toString());
 
-            $seconds = RateLimiter::availableIn($throttleKey);
+            $seconds = RateLimiter::availableIn($lockedKey);
 
             throw ValidationException::withMessages([
                 'email' => __('Too many login attempts. Please try again in :seconds seconds.', ['seconds' => $seconds]),
@@ -38,6 +49,7 @@ class AuthController extends Controller
 
         if (! Auth::attempt($request->only('email', 'password'), remember: true)) {
             RateLimiter::hit($throttleKey, 60);
+            RateLimiter::hit($addressKey, 600);
             $recorder->record($request, LoginEvent::FAILED, User::query()->where('email', $request->string('email'))->first(), $request->string('email')->toString());
 
             throw ValidationException::withMessages([

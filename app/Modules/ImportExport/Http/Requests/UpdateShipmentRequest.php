@@ -52,6 +52,9 @@ class UpdateShipmentRequest extends FormRequest
 
     public function withValidator(Validator $validator): void
     {
-        $validator->after(fn (Validator $validator) => $this->validateContainerContents($validator));
+        $validator->after(function (Validator $validator): void {
+            $this->validateBranchAccess($validator);
+            $this->validateContainerContents($validator);
+        });
     }
 }

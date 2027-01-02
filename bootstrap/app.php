@@ -1,7 +1,9 @@
 <?php
 
 use App\Modules\Access\Http\Middleware\ApplyActiveCompanyScope;
+use App\Modules\Access\Http\Middleware\LimitPageSize;
 use App\Modules\Access\Http\Middleware\RejectDeactivatedUser;
+use App\Modules\Access\Http\Middleware\SecureResponse;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -15,13 +17,15 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withCommands([
+        __DIR__.'/../app/Modules/Access/Console/Commands',
         __DIR__.'/../app/Modules/Migration/Console/Commands',
         __DIR__.'/../app/Modules/TallySync/Console/Commands',
         __DIR__.'/../app/Modules/Sales/Console/Commands',
     ])
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->statefulApi();
-        $middleware->appendToGroup('api', RejectDeactivatedUser::class);
+        $middleware->append(SecureResponse::class);
+        $middleware->appendToGroup('api', [RejectDeactivatedUser::class, LimitPageSize::class]);
         $middleware->group('org-auth', [
             'auth:sanctum',
             ApplyActiveCompanyScope::class,

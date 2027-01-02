@@ -2,7 +2,6 @@
 
 namespace App\Modules\ImportExport\Http\Requests;
 
-use App\Modules\Access\Services\ScopeResolver;
 use App\Modules\ImportExport\Http\Requests\Concerns\ValidatesContainerContents;
 use App\Modules\ImportExport\Models\Shipment;
 use Illuminate\Contracts\Validation\ValidationRule;
@@ -54,20 +53,9 @@ class StoreShipmentRequest extends FormRequest
 
     public function withValidator(Validator $validator): void
     {
-        $validator->after(function (Validator $validator) {
+        $validator->after(function (Validator $validator): void {
+            $this->validateBranchAccess($validator);
             $this->validateContainerContents($validator);
-
-            $branchId = $this->integer('branch_id');
-
-            if (! $branchId) {
-                return;
-            }
-
-            $branchIds = app(ScopeResolver::class)->accessibleBranchIds($this->user());
-
-            if ($branchIds !== null && ! in_array($branchId, $branchIds, true)) {
-                $validator->errors()->add('branch_id', 'You do not have access to this branch.');
-            }
         });
     }
 }

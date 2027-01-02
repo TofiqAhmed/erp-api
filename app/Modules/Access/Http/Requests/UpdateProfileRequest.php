@@ -26,6 +26,8 @@ class UpdateProfileRequest extends FormRequest
     public function rules(): array
     {
         return [
+            // Someone at an unlocked computer must not be able to take the account.
+            'current_password' => ['required', 'string', 'current_password:web'],
             'password' => ['required', 'string', 'confirmed', Password::min(8)->mixedCase()->numbers()->symbols()],
         ];
     }
