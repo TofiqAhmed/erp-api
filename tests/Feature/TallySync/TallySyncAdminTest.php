@@ -7,6 +7,7 @@ use App\Modules\TallySync\Models\TallyMaster;
 use App\Modules\TallySync\Models\TallySyncBatch;
 use App\Modules\TallySync\Models\TallySyncEvent;
 use App\Modules\TallySync\Models\TallyVoucher;
+use App\Modules\TallySync\Services\TallyAgentLineUsers;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
@@ -144,9 +145,107 @@ class TallySyncAdminTest extends TestCase
         $this->assertSame(['sent ledger 200', 'sent voucher 5', 'sent voucher 90'], $list('events', ['sort' => 'message', 'direction' => 'asc'], 'message'));
         $this->assertSame(['sent ledger 200'], $list('events', $riyadh23, 'message'));
         $this->assertSame(['sent voucher 90', 'sent voucher 5'], $list('events', ['search' => 'voucher'], 'message'));
+        $this->assertSame(['sent voucher 5'], $list('events', ['per_page' => 2, 'page' => 2], 'message'));
+        $this->getJson('/api/v1/tally-sync-admin/events?per_page=101')->assertUnprocessable();
 
         $this->getJson('/api/v1/tally-sync-admin/vouchers?sort=payload')->assertUnprocessable();
         $this->getJson('/api/v1/tally-sync-admin/batches?direction=sideways')->assertUnprocessable();
+    }
+
+    public function test_the_activity_tells_what_each_tally_user_did(): void
+    {
+        $headers = $this->agentHeaders();
+        $voucher = fn (string $guid, int $alterId, ?string $user, string $type = 'Sales'): array => [
+            'guid' => $guid, 'alter_id' => $alterId, 'voucher_type' => $type, 'voucher_number' => $guid,
+            'voucher_date' => '2027-01-02', 'amount_raw' => '10.00', 'payload' => ['entered_by' => $user],
+        ];
+        $send = fn (string $path, array $records, array $more = []) => $this->postJson("/api/v1/tally-sync/{$path}", [
+            'batch_uuid' => (string) Str::uuid(), 'company_name' => self::COMPANY, 'records' => $records, ...$more,
+        ], $headers)->assertOk();
+
+        $send('vouchers', [$voucher('a', 1, 'FASAL'), $voucher('b', 2, 'fasal', 'Receipt'), $voucher('c', 3, 'Bilal'), $voucher('d', 4, null)]);
+        // Read again without a change (a, c), and one that Bilal changed (b).
+        $send('vouchers', [$voucher('a', 1, 'FASAL'), $voucher('c', 3, 'Bilal'), $voucher('b', 9, 'Bilal', 'Receipt')]);
+        $send('masters', [['guid' => 'm', 'alter_id' => 5, 'name' => 'New Shop', 'payload' => ['enteredby' => 'qasim']]], ['entity' => 'ledger']);
+        $this->postJson('/api/v1/tally-sync/heartbeat', [
+            'company_name' => self::COMPANY,
+            'events' => [['level' => 'info', 'message' => 'sent 2 batch(es)', 'at' => now()->toIso8601String()]],
+        ], $headers)->assertOk();
+
+        Sanctum::actingAs($this->superAdmin());
+        $events = fn (array $query = []) => $this->getJson('/api/v1/tally-sync-admin/events?'.http_build_query(['sort' => 'message', 'direction' => 'asc', ...$query]))->assertOk();
+
+        $events()->assertJsonPath('total', 5)->assertJsonPath('users', ['BILAL', 'FASAL', 'QASIM']);
+        $this->assertSame(['1 changed voucher, dated 2027-01-02: Receipt 1', '1 new voucher, dated 2027-01-02: Sales 1'], $events(['user' => 'BILAL'])->json('data.*.message'));
+        $this->assertSame(['1 new ledger: New Shop'], $events(['user' => 'QASIM'])->json('data.*.message'));
+        $this->assertSame(['sent 2 batch(es)'], $events(['agent_only' => 1])->json('data.*.message'));
+        $this->assertSame('QASIM', $events(['sort' => 'user', 'direction' => 'desc'])->json('data.0.tally_user'));
+        $events(['search' => 'fasal'])->assertJsonPath('total', 1);
+
+        $fasal = $events(['user' => 'FASAL'])->assertJsonPath('total', 1)->assertJsonPath('data.0.entity', 'voucher')->json('data.0');
+        $this->assertStringStartsWith('2 new vouchers, dated 2027-01-02: ', $fasal['message']);
+        $this->assertEqualsCanonicalizing(['a', 'b'], $this->getJson("/api/v1/tally-sync-admin/vouchers?event={$fasal['id']}")->assertOk()->json('data.*.guid'));
+
+        $qasim = $events(['user' => 'QASIM'])->json('data.0.id');
+        $this->assertSame(['New Shop'], $this->getJson("/api/v1/tally-sync-admin/masters?entity=ledger&event={$qasim}")->assertOk()->json('data.*.name'));
+    }
+
+    public function test_the_agents_own_lines_name_the_users_whose_work_they_brought(): void
+    {
+        $headers = $this->agentHeaders();
+        $log = fn (string ...$messages) => $this->postJson('/api/v1/tally-sync/heartbeat', [
+            'company_name' => self::COMPANY,
+            'events' => array_map(fn (string $message): array => ['level' => 'info', 'message' => $message, 'at' => now()->toIso8601String()], $messages),
+        ], $headers)->assertOk();
+        $send = fn (string $path, array $record, array $more = []) => $this->postJson("/api/v1/tally-sync/{$path}", [
+            'batch_uuid' => (string) Str::uuid(), 'company_name' => self::COMPANY, 'records' => [$record], ...$more,
+        ], $headers)->assertOk();
+        $ledger = fn (int $alterId, string $user) => $send('masters', ['guid' => "m{$alterId}", 'alter_id' => $alterId, 'name' => "L{$alterId}", 'payload' => ['enteredby' => $user]], ['entity' => 'ledger']);
+        $voucher = fn (int $alterId, string $date, string $user) => $send('vouchers', ['guid' => "v{$alterId}", 'alter_id' => $alterId, 'voucher_type' => 'Sales', 'voucher_date' => $date, 'payload' => ['entered_by' => $user]]);
+        $start = now()->startOfSecond();
+
+        $this->travelTo($start);
+        $log('masters: 1 new/changed record(s) queued (AlterID now 5)');
+        $ledger(5, 'fasal');
+        $this->travelTo($start->copy()->addSeconds(90));
+        $log('masters: 1 new/changed record(s) queued (AlterID now 6)', 'today 2027-01-02: 9 voucher(s) read in 0.5s, 2 new/changed queued', 'changed day 2026-12-31: 9 voucher(s) in 1.0s, 1 new/changed', 'rescan 2026-12-30: 9 voucher(s) in 1.0s, 0 new/changed');
+        $this->travelTo($start->copy()->addSeconds(120));
+        $ledger(6, 'qasim');
+        $voucher(7, '2027-01-02', 'Bilal');
+        $voucher(8, '2027-01-02', 'Firoz');
+        $voucher(9, '2026-12-31', 'sadek');
+        $log('sent 4 batch(es) to the ERP');
+
+        // Two reads of one day, sent together: each line has its own user.
+        $this->travelTo($start->copy()->addHour());
+        $log('today 2027-01-02: 11 voucher(s) read in 0.5s, 1 new/changed queued');
+        $this->travelTo($start->copy()->addHour()->addMinutes(2));
+        $log('changed day 2027-01-02: 12 voucher(s) in 0.5s, 1 new/changed');
+        $voucher(10, '2027-01-02', 'hassan');
+        $voucher(11, '2027-01-02', 'ashil');
+
+        Sanctum::actingAs($this->superAdmin());
+        $users = fn (): array => collect($this->getJson('/api/v1/tally-sync-admin/events?agent_only=1')->assertOk()->json('data'))
+            ->pluck('users', 'message')->sortKeys()->all();
+        $expected = [
+            'changed day 2026-12-31: 9 voucher(s) in 1.0s, 1 new/changed' => ['SADEK'],
+            'changed day 2027-01-02: 12 voucher(s) in 0.5s, 1 new/changed' => ['ASHIL'],
+            'masters: 1 new/changed record(s) queued (AlterID now 5)' => ['FASAL'],
+            'masters: 1 new/changed record(s) queued (AlterID now 6)' => ['QASIM'],
+            'rescan 2026-12-30: 9 voucher(s) in 1.0s, 0 new/changed' => [],
+            'sent 4 batch(es) to the ERP' => [],
+            'today 2027-01-02: 11 voucher(s) read in 0.5s, 1 new/changed queued' => ['HASSAN'],
+            'today 2027-01-02: 9 voucher(s) read in 0.5s, 2 new/changed queued' => ['BILAL', 'FIROZ'],
+        ];
+        $this->assertSame($expected, $users());
+
+        // The same from the records alone, for lines from before the users' work was written on arrival.
+        $written = fn (): array => TallySyncEvent::query()->whereNotNull('tally_user')->orderBy('tally_user')->get()->map->only(['tally_user', 'message', 'guids'])->all();
+        $before = $written();
+        TallySyncEvent::query()->whereNotNull('tally_user')->delete();
+        app(TallyAgentLineUsers::class)->writePast();
+        $this->assertSame($before, $written());
+        $this->assertSame($expected, $users());
     }
 
     public function test_with_no_agent_yet_the_overview_is_empty(): void

@@ -8,6 +8,7 @@ use App\Modules\TallySync\Models\TallySyncBatch;
 use App\Modules\TallySync\Models\TallySyncEvent;
 use App\Modules\TallySync\Models\TallySyncState;
 use App\Modules\TallySync\Models\TallyVoucher;
+use App\Modules\TallySync\Services\TallyAgentLineUsers;
 use App\Modules\TallySync\Services\TallyCompanyContext;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -25,7 +26,7 @@ class TallySyncAdminController extends Controller
     private const ONLINE_WITHIN_MINUTES = 5;
 
     /** What each list can be sorted by, with the column to sort on. */
-    private const EVENT_SORTS = ['when' => 'occurred_at', 'level' => 'level', 'message' => 'message'];
+    private const EVENT_SORTS = ['when' => 'occurred_at', 'level' => 'level', 'user' => 'tally_user', 'message' => 'message'];
 
     private const BATCH_SORTS = ['received' => 'received_at', 'entity' => 'entity', 'records' => 'record_count'];
 
@@ -130,14 +131,18 @@ class TallySyncAdminController extends Controller
     }
 
     /**
-     * The agent's own log lines, newest first unless asked otherwise.
+     * The agent's own log lines and what each Tally user did, newest first unless asked otherwise.
      */
-    public function events(Request $request): JsonResponse
+    public function events(Request $request, TallyAgentLineUsers $lineUsers): JsonResponse
     {
         $this->authorizeAdmin($request);
 
         $filters = $request->validate([
             'level' => ['nullable', 'in:info,warn,error'],
+            'user' => ['nullable', 'string', 'max:255'],
+            // Only the agent's own lines.
+            'agent_only' => ['nullable', 'boolean'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'search' => ['nullable', 'string', 'max:255'],
             ...$this->momentRules(),
             ...$this->sortRules(self::EVENT_SORTS),
@@ -147,10 +152,14 @@ class TallySyncAdminController extends Controller
         $events = TallySyncEvent::query()
             ->where('company_name', $company ?? '')
             ->when($filters['level'] ?? null, fn ($query, string $level) => $query->where('level', $level))
-            ->when($filters['search'] ?? null, fn ($query, string $search) => $query->where('message', 'like', "%{$search}%"))
+            ->when($filters['user'] ?? null, fn ($query, string $user) => $query->where('tally_user', $user))
+            ->when($filters['agent_only'] ?? false, fn ($query) => $query->whereNull('tally_user'))
+            ->when($filters['search'] ?? null, fn ($query, string $search) => $query->where(
+                fn ($match) => $match->where('message', 'like', "%{$search}%")->orWhere('tally_user', 'like', "%{$search}%"),
+            ))
             ->tap(fn (Builder $query) => $this->betweenMoments($query, 'occurred_at', $filters))
             ->tap(fn (Builder $query) => $this->sort($query, self::EVENT_SORTS, $filters, 'when', 'desc'))
-            ->paginate(50);
+            ->paginate((int) ($filters['per_page'] ?? 50));
 
         $counts = TallySyncEvent::query()
             ->where('company_name', $company ?? '')
@@ -158,16 +167,24 @@ class TallySyncAdminController extends Controller
             ->groupBy('level')
             ->pluck(DB::raw('COUNT(*)'), 'level');
 
+        $behind = $lineUsers->of($company ?? '', collect($events->items()));
+
         return response()->json([
             'counts_24h' => [
                 'info' => (int) ($counts['info'] ?? 0),
                 'warn' => (int) ($counts['warn'] ?? 0),
                 'error' => (int) ($counts['error'] ?? 0),
             ],
+            'users' => TallySyncEvent::query()->where('company_name', $company ?? '')->whereNotNull('tally_user')
+                ->distinct()->orderBy('tally_user')->pluck('tally_user'),
             'data' => collect($events->items())->map(fn (TallySyncEvent $event): array => [
                 'id' => $event->id,
                 'level' => $event->level,
                 'message' => $event->message,
+                'tally_user' => $event->tally_user,
+                // On the agent's own lines: whose work it brought.
+                'users' => $behind[$event->id] ?? [],
+                'entity' => $event->entity,
                 'occurred_at' => $event->occurred_at,
             ]),
             'current_page' => $events->currentPage(),
@@ -228,6 +245,8 @@ class TallySyncAdminController extends Controller
             'parent' => ['nullable', 'string', 'max:255'],
             'only' => ['nullable', 'in:employees,employee_groups,pay_heads'],
             'deleted' => ['nullable', 'boolean'],
+            // Those one line of the activity is about.
+            'event' => ['nullable', 'integer'],
             // When it first came into the ERP.
             ...$this->momentRules(),
             ...$this->sortRules(self::MASTER_SORTS),
@@ -236,6 +255,7 @@ class TallySyncAdminController extends Controller
         $masters = TallyMaster::query()
             ->where('company_name', $this->company($request) ?? '')
             ->where('entity', $filters['entity'])
+            ->when($filters['event'] ?? null, fn ($query, int|string $event) => $query->whereIn('guid', $this->eventGuids($event)))
             ->when($filters['name'] ?? null, fn ($query, string $name) => $query->where('name', $name))
             ->when($filters['parent'] ?? null, fn ($query, string $parent) => $query->where('parent', $parent))
             ->when($filters['search'] ?? null, fn ($query, string $search) => $query->where(
@@ -283,6 +303,8 @@ class TallySyncAdminController extends Controller
             'party' => ['nullable', 'string', 'max:255'],
             'search' => ['nullable', 'string', 'max:255'],
             'without_removed' => ['nullable', 'boolean'],
+            // Those one line of the activity is about.
+            'event' => ['nullable', 'integer'],
             'status' => ['nullable', 'in:active,cancelled,removed'],
             // When it first came into the ERP.
             ...$this->momentRules(),
@@ -295,6 +317,7 @@ class TallySyncAdminController extends Controller
             ->when($filters['to'] ?? null, fn ($query, string $to) => $query->where('voucher_date', '<=', $to))
             ->when($filters['voucher_type'] ?? null, fn ($query, string $type) => $query->where('voucher_type', $type))
             ->when($filters['party'] ?? null, fn ($query, string $party) => $query->where('party_ledger', $party))
+            ->when($filters['event'] ?? null, fn ($query, int|string $event) => $query->whereIn('guid', $this->eventGuids($event)))
             // The day totals leave out vouchers removed from Tally; this lets a list match them.
             ->when($filters['without_removed'] ?? false, fn ($query) => $query->where('deleted_in_tally', false))
             ->when($filters['status'] ?? null, fn ($query, string $status) => match ($status) {
@@ -336,6 +359,14 @@ class TallySyncAdminController extends Controller
         $this->authorizeReading($request);
 
         return response()->json(['data' => $voucher]);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function eventGuids(int|string $event): array
+    {
+        return TallySyncEvent::query()->find($event)->guids ?? [];
     }
 
     /**

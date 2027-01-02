@@ -16,6 +16,7 @@ class TallySyncIngestService
         private readonly TallyStockAndSalesWriter $stockAndSales,
         private readonly TallyStockItemNames $itemNames,
         private readonly TallyLedgerNames $ledgerNames,
+        private readonly TallyUserActivityWriter $userActivity,
     ) {}
 
     /**
@@ -153,6 +154,8 @@ class TallySyncIngestService
                     if ($afterWrite !== null) {
                         $afterWrite(array_column($rows, 'guid'));
                     }
+
+                    $this->userActivity->write($companyName, $entity, $records, $held->all());
                 }
 
                 $state = TallySyncState::query()->firstOrCreate(
