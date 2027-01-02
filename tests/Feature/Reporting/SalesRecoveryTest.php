@@ -31,7 +31,7 @@ class SalesRecoveryTest extends TestCase
             $this->entry('oct', 'E CREDIT INVOICE', '2026-10-31', 'Bakala', '-300.00'),
             $this->entry('s-1', 'E CREDIT INVOICE', '2026-11-01', 'Bakala', '-1000.00'),
             $this->entry('s-2', 'E CASH SALES RETURN', '2026-11-30', 'Bakala', '100.00'),
-            // Collected by another salesman, yet the recovery of Khadim's customer.
+            // Paid by Khadim's customer, yet the recovery of Noman, who collected it.
             $this->entry('r-1', 'Cash Receipt', '2026-11-20', 'Bakala', '400.00', 'Noman Recovery'),
             // Neither a bill nor a receipt.
             $this->entry('j-1', 'Journal', '2026-11-21', 'Bakala', '-55.00'),
@@ -53,11 +53,12 @@ class SalesRecoveryTest extends TestCase
 
         $this->assertEquals([
             '2025-11' => null,
-            '2026-11' => ['sales' => 900, 'recovery' => 400],
-            '2026-10' => ['sales' => 300, 'recovery' => 0],
+            '2026-11' => ['sales' => 900, 'returns' => 100, 'recovery' => 0],
+            '2026-10' => ['sales' => 300, 'returns' => 0, 'recovery' => 0],
             '2026-09' => null,
             '2026-08' => null,
         ], $response->json('salesmen.1.months'));
+        $this->assertEquals(['sales' => 2000, 'returns' => 0, 'recovery' => 400], $response->json('salesmen.0.months.2026-11'));
 
         $this->getJson(self::URL.'?month=2026-11&salesman[]=Khadim')->assertOk()->assertJsonPath('salesmen.*.salesman', ['Khadim']);
     }
@@ -76,7 +77,9 @@ class SalesRecoveryTest extends TestCase
         $rows = collect($this->getJson(self::URL.'?month=2026-11')->assertOk()->json('salesmen'))->keyBy('salesman');
         $this->assertEquals(['cash' => 0, 'bank' => 60], $rows['Khadim']['collected']);
         $this->assertEquals(['cash' => 400, 'bank' => 0], $rows['Noman']['collected']);
-        $this->assertEquals(460, $rows['Khadim']['months']['2026-11']['recovery']);
+        // The months' recovery is the same money.
+        $this->assertEquals(60, $rows['Khadim']['months']['2026-11']['recovery']);
+        $this->assertEquals(400, $rows['Noman']['months']['2026-11']['recovery']);
     }
 
     public function test_the_months_before_a_long_month_are_not_skipped(): void
