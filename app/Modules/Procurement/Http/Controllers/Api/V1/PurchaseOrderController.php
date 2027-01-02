@@ -13,9 +13,11 @@ use App\Modules\Procurement\Http\Requests\UpdatePurchaseOrderRequest;
 use App\Modules\Procurement\Http\Requests\UpdateTallyImportNumberRequest;
 use App\Modules\Procurement\Http\Resources\PurchaseOrderResource;
 use App\Modules\Procurement\Models\PurchaseOrder;
+use App\Modules\Procurement\Models\Supplier;
 use App\Modules\Procurement\Services\PurchaseOrderChargeRevisionService;
 use App\Modules\Procurement\Services\PurchaseOrderNotifications;
 use App\Modules\Procurement\Services\PurchaseOrderSorts;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -47,6 +49,10 @@ class PurchaseOrderController extends Controller
     public function index(Request $request): JsonResponse
     {
         $this->authorize('viewAny', PurchaseOrder::class);
+        $request->validate([
+            'filter.from' => ['sometimes', 'date_format:Y-m-d'],
+            'filter.to' => ['sometimes', 'date_format:Y-m-d'],
+        ]);
 
         $orders = QueryBuilder::for(PurchaseOrder::class)
             ->with(['branch', 'supplier', 'currency', 'createdBy', 'shipmentItems.shipment.containers.items'])
@@ -54,6 +60,12 @@ class PurchaseOrderController extends Controller
                 AllowedFilter::exact('status'),
                 AllowedFilter::exact('supplier_id'),
                 AllowedFilter::exact('branch_id'),
+                AllowedFilter::exact('payment_type'),
+                AllowedFilter::exact('incoterm'),
+                AllowedFilter::callback('import_number', fn ($query, $value) => $this->filterImportNumber($query, (array) $value)),
+                AllowedFilter::callback('from', fn ($query, $value) => $query->whereDate('order_date', '>=', $value)),
+                AllowedFilter::callback('to', fn ($query, $value) => $query->whereDate('order_date', '<=', $value)),
+                AllowedFilter::callback('search', fn ($query, $value) => $this->search($query, implode(',', (array) $value))),
                 'po_number',
             )
             ->allowedSorts(...PurchaseOrderSorts::all())
@@ -62,7 +74,59 @@ class PurchaseOrderController extends Controller
             ->orderByDesc('id')
             ->paginate($request->integer('per_page', 50));
 
-        return PurchaseOrderResource::collection($orders)->response();
+        return PurchaseOrderResource::collection($orders)
+            // To filter by: only those with an order that the user may see.
+            ->additional(['suppliers' => Supplier::query()
+                ->whereIn('id', PurchaseOrder::query()->select('supplier_id'))
+                ->orderBy('name')
+                ->get(['id', 'name'])])
+            ->response();
+    }
+
+    /**
+     * Each word is in one of the order's numbers, its reference or its
+     * supplier, or is the order date, as 2026-12-28 or 28/12/2026.
+     *
+     * @param  Builder<PurchaseOrder>  $query
+     */
+    private function search(Builder $query, string $text): void
+    {
+        foreach (preg_split('/\s+/', $text, -1, PREG_SPLIT_NO_EMPTY) as $word) {
+            $like = '%'.addcslashes($word, '%_\\').'%';
+            $date = $this->typedDate($word);
+
+            $query->where(fn (Builder $match) => $match
+                ->whereAny(['po_number', 'order_ref', 'tally_import_number'], 'like', $like)
+                ->orWhereHas('supplier', fn (Builder $supplier) => $supplier->where('name', 'like', $like))
+                ->when($date !== null, fn (Builder $any) => $any->orWhereDate('order_date', $date)));
+        }
+    }
+
+    private function typedDate(string $word): ?string
+    {
+        if (preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/', $word, $parts)) {
+            [, $year, $month, $day] = $parts;
+        } elseif (preg_match('/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/', $word, $parts)) {
+            [, $day, $month, $year] = $parts;
+        } else {
+            return null;
+        }
+
+        return checkdate((int) $month, (int) $day, (int) $year) ? sprintf('%04d-%02d-%02d', $year, $month, $day) : null;
+    }
+
+    /**
+     * @param  Builder<PurchaseOrder>  $query
+     * @param  list<string>  $wanted  ADDED, MISSING or both
+     */
+    private function filterImportNumber(Builder $query, array $wanted): void
+    {
+        $wanted = array_intersect(['ADDED', 'MISSING'], $wanted);
+
+        // Both (or neither) selected means no narrowing.
+        if (count($wanted) === 1) {
+            $query->whereRaw("coalesce(tally_import_number, '') ".(reset($wanted) === 'ADDED' ? '<>' : '=')." ''");
+        }
     }
 
     public function show(PurchaseOrder $purchaseOrder): JsonResponse

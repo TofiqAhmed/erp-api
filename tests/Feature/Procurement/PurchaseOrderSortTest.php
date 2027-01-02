@@ -128,6 +128,52 @@ class PurchaseOrderSortTest extends TestCase
         $this->getJson('/api/v1/purchase-orders?sort=notes')->assertStatus(400);
     }
 
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function filters(): array
+    {
+        return [
+            'PO number' => ['search=po-b', 'B'],
+            'order ref' => ['search=r2', 'C'],
+            'supplier' => ['search=alph', 'B'],
+            'import number' => ['search=i1', 'A'],
+            'order date' => ['search=2026-12-03', 'D'],
+            'order date, day first' => ['search=3/12/2026', 'D'],
+            'every word counts' => ['search=beta 2026-12-02', 'A'],
+            'words of different orders' => ['search=beta r2', ''],
+            'no wildcards' => ['search=%25', ''],
+            'dates, both included' => ['from=2026-12-02&filter[to]=2026-12-03', 'AD'],
+            'payment' => ['payment_type=CASH', 'C'],
+            'incoterms' => ['incoterm=FOB,CIF', 'AB'],
+            'import number missing' => ['import_number=MISSING', 'D'],
+            'import number added' => ['import_number=ADDED', 'ABC'],
+            'import number added or not' => ['import_number=ADDED,MISSING', 'ABCD'],
+        ];
+    }
+
+    #[DataProvider('filters')]
+    public function test_the_list_can_be_narrowed(string $filter, string $expected): void
+    {
+        [$name, $value] = explode('=', $filter, 2);
+
+        $this->assertSame($expected, $this->listed('tally_import_number', "&filter[{$name}]={$value}"));
+    }
+
+    public function test_it_narrows_to_suppliers_and_lists_those_with_orders(): void
+    {
+        Supplier::create(['code' => 'Z', 'name' => 'Without orders']);
+        $suppliers = $this->getJson('/api/v1/purchase-orders')->assertOk()->json('suppliers');
+
+        $this->assertSame(['Alpha', 'Beta', 'Delta', 'Gamma'], array_column($suppliers, 'name'));
+        $this->assertSame('BC', $this->listed('supplier', "&filter[supplier_id]={$suppliers[0]['id']},{$suppliers[2]['id']}"));
+    }
+
+    public function test_a_date_that_is_none_is_refused(): void
+    {
+        $this->getJson('/api/v1/purchase-orders?filter[from]=soon')->assertUnprocessable();
+    }
+
     private function listed(string $sort, string $query = ''): string
     {
         return collect($this->getJson("/api/v1/purchase-orders?sort={$sort}{$query}")->assertOk()->json('data'))
