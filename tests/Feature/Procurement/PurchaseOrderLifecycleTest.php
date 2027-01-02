@@ -129,7 +129,7 @@ class PurchaseOrderLifecycleTest extends TestCase
             ->assertJsonPath('data.pi_amount', '74800.00')
             ->assertJsonPath('data.total_sar_amount', '76296.00');
 
-        $this->assertStringStartsWith('PO-JED-2026-', $response->json('data.po_number'));
+        $this->assertStringStartsWith('PO-JED-'.date('Y').'-', $response->json('data.po_number'));
         $this->assertDatabaseCount('purchase_order_items', 1);
     }
 
@@ -187,8 +187,8 @@ class PurchaseOrderLifecycleTest extends TestCase
         $first = $this->postJson('/api/v1/purchase-orders', $this->poPayload())->json('data.po_number');
         $second = $this->postJson('/api/v1/purchase-orders', $this->poPayload())->json('data.po_number');
 
-        $this->assertSame('PO-JED-2026-0001', $first);
-        $this->assertSame('PO-JED-2026-0002', $second);
+        $this->assertSame('PO-JED-'.date('Y').'-0001', $first);
+        $this->assertSame('PO-JED-'.date('Y').'-0002', $second);
     }
 
     public function test_full_submit_and_approve_lifecycle(): void

@@ -14,6 +14,7 @@ use App\Modules\Reporting\Http\Controllers\Api\V1\PaymentReportController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\RecoveryOutstandingController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\RecoveryOverdueController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\RecoveryReportController;
+use App\Modules\Reporting\Http\Controllers\Api\V1\SalesBelowCostController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\SalesCommissionController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\SalesItemQuantityController;
 use App\Modules\Reporting\Http\Controllers\Api\V1\SalesmanCoverController;
@@ -43,6 +44,7 @@ Route::middleware('org-auth')->group(function (): void {
     Route::get('reports/bills-payable', BillsPayableReportController::class);
     Route::get('reports/sales', SalesReportController::class);
     Route::get('reports/sales/details', SalesReportDetailController::class);
+    Route::get('reports/sales/below-cost', SalesBelowCostController::class);
     Route::get('reports/sales/item-quantities', SalesItemQuantityController::class);
     Route::get('reports/recovery', RecoveryReportController::class);
     Route::get('reports/recovery/outstanding', RecoveryOutstandingController::class);

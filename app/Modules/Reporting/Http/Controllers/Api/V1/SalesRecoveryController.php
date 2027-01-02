@@ -14,9 +14,9 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 
 /**
- * Each salesman's sales and recovery of a month beside the same month last
- * year and the three months before, with the cash and bank money the salesman
- * collected in it, or one month's customers of a salesman.
+ * Each salesman's sales of a month, and the cash and bank money the
+ * salesman collected in it, beside the same month last year and the three
+ * months before, or one month's customers of a salesman.
  */
 class SalesRecoveryController extends Controller
 {
@@ -51,8 +51,8 @@ class SalesRecoveryController extends Controller
         $months = collect([$month->copy()->subYear(), $month])
             ->concat(collect(range(1, self::MONTHS_BEFORE))->map(fn (int $back): Carbon => $month->copy()->subMonths($back)))
             ->map(fn (Carbon $of): array => $this->figures($company, $of, $booksFrom));
-        $collected = $this->collected($company, $month);
-        $names = $months->flatMap(fn (array $of): Collection => $of['figures']->keys())->merge($collected->keys())->unique();
+        $collected = $months[1]['collected'];
+        $names = $months->flatMap(fn (array $of): Collection => $of['figures']->keys())->unique();
 
         return response()->json([
             'books_from' => $booksFrom->toDateString(),
@@ -161,27 +161,32 @@ class SalesRecoveryController extends Controller
     }
 
     /**
-     * Nobody has figures in a month before Tally's books began.
+     * Sales, less returns, are to the salesman's own customers; the recovery is
+     * what the salesman collected, from anyone's. Nobody has figures in a
+     * month before Tally's books began.
      *
-     * @return array{month: string, source: 'tally'|null, figures: Collection<string, array{sales: float, recovery: float}>}
+     * @return array{month: string, source: 'tally'|null, figures: Collection<string, array{sales: float, returns: float, recovery: float}>, collected: Collection<string, array{cash: float, bank: float}>}
      */
     private function figures(string $company, Carbon $month, Carbon $booksFrom): array
     {
         $key = $month->format('Y-m');
 
         if ($month->copy()->endOfMonth()->lt($booksFrom)) {
-            return ['month' => $key, 'source' => null, 'figures' => collect()];
+            return ['month' => $key, 'source' => null, 'figures' => collect(), 'collected' => collect()];
         }
+
+        $sold = $this->months->customers($company, $month)->groupBy('salesman');
+        $collected = $this->collected($company, $month);
 
         return [
             'month' => $key,
             'source' => 'tally',
-            'figures' => $this->months->customers($company, $month)
-                ->groupBy('salesman')
-                ->map(fn (Collection $rows): array => [
-                    'sales' => round($rows->sum('net_sales'), 2),
-                    'recovery' => round($rows->sum('recovery'), 2),
-                ]),
+            'figures' => $sold->keys()->merge($collected->keys())->unique()->mapWithKeys(fn (string $name): array => [$name => [
+                'sales' => round(($sold[$name] ?? collect())->sum('net_sales'), 2),
+                'returns' => round(($sold[$name] ?? collect())->sum('returns'), 2),
+                'recovery' => round(array_sum($collected[$name] ?? []), 2),
+            ]]),
+            'collected' => $collected,
         ];
     }
 }

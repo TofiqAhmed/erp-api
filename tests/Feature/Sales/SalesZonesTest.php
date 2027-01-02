@@ -2,8 +2,10 @@
 
 namespace Tests\Feature\Sales;
 
+use App\Models\User;
 use App\Modules\Sales\Models\SalesArea;
 use App\Modules\Sales\Models\SalesZone;
+use App\Modules\TallySync\Models\TallyMaster;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Collection;
 use Illuminate\Testing\TestResponse;
@@ -207,6 +209,10 @@ class SalesZonesTest extends TestCase
         $this->send([
             $this->entry('r-1', 'Cash Receipt', '2026-12-24', ['Bakala' => '100.00'], 'Khadim Recovery'),
             $this->entry('r-2', 'Cash Receipt', '2026-12-25', ['Bakala' => '30.00', 'Corner' => '5.00'], 'Khadim Recovery'),
+            $this->entry('s-1', 'E CREDIT INVOICE', '2026-12-24', ['Bakala' => '-500.00'], 'Sales'),
+            $this->entry('s-2', 'E CREDIT INVOICE', '2026-12-25', ['Bakala' => '-80.00'], 'Sales'),
+            $this->entry('s-3', 'E CASH SALES RETURN', '2026-12-25', ['Bakala' => '20.00'], 'Sales'),
+            $this->entry('s-4', 'E CREDIT INVOICE', '2026-11-30', ['Corner' => '-9.00'], 'Sales'),
         ]);
         $this->actingAsUserOf($this->ksa, ...self::EVERY);
         $this->place($this->makkah, 'Bakala', 'Corner')->assertNoContent();
@@ -217,11 +223,17 @@ class SalesZonesTest extends TestCase
         $this->travelTo('2026-12-25 10:00');
         $this->place($this->jarwal, 'Bakala')->assertNoContent();
         $areas = $this->getJson('/api/v1/sales-zones')->assertOk()->json('zones.0.areas');
-        $this->assertEquals([[0, 100], [2, 35]], array_map(fn (array $area): array => [$area['customers'], $area['recovery']], $areas));
+        $this->assertEquals([[0, 500, 100], [2, 60, 35]], array_map(fn (array $area): array => [$area['customers'], $area['sales'], $area['recovery']], $areas));
+
+        // Always there, after all: the earlier days follow, also of who is there already.
+        $this->postJson('/api/v1/sales-areas/customers', ['area_id' => $this->jarwal->id, 'customers' => ['ledger-Bakala'], 'always' => true])->assertNoContent();
+        $areas = $this->getJson('/api/v1/sales-zones')->assertOk()->json('zones.0.areas');
+        $this->assertEquals([[0, 0, 0], [2, 560, 135]], array_map(fn (array $area): array => [$area['customers'], $area['sales'], $area['recovery']], $areas));
+        $this->assertDatabaseCount('sales_area_customers', 2);
 
         $this->place(null, 'Bakala')->assertNoContent();
         $bakala = collect($this->getJson('/api/v1/sales-areas/customers')->assertOk()->json('customers'))->firstWhere('name', 'Bakala');
-        $this->assertEquals([null, 'Khadim', 130], [$bakala['area_id'], $bakala['salesman'], $bakala['recovery']]);
+        $this->assertEquals([null, 'Khadim', 560, 130], [$bakala['area_id'], $bakala['salesman'], $bakala['sales'], $bakala['recovery']]);
         $this->postJson('/api/v1/sales-areas/customers', ['area_id' => $this->makkah->id, 'customers' => ['ledger-Khadim Recovery']])->assertJsonValidationErrors('customers');
     }
 
@@ -342,7 +354,7 @@ class SalesZonesTest extends TestCase
         $this->artisan('sales:load-zones')->assertSuccessful();
 
         $page = $this->getJson('/api/v1/sales-zones')->assertOk()->assertJsonCount(91, 'unassigned');
-        $this->assertSame(array_map(fn (int $number): string => "Zone $number", range(1, 18)), $page->json('zones.*.name'));
+        $this->assertSame(['Zone 1', 'Zone 1 & 2', 'Zone 3', 'Zone 3 & 9', ...array_map(fn (int $number): string => "Zone $number", range(4, 17))], $page->json('zones.*.name'));
         $this->assertSame([], $page->json('zones.*.areas.*'));
         $this->assertDatabaseCount('sales_area_assignments', 0);
         $this->assertDatabaseCount('sales_area_customers', 0);
@@ -358,17 +370,39 @@ class SalesZonesTest extends TestCase
         $this->artisan('sales:assign-zones')->assertSuccessful();
         $page = $this->getJson('/api/v1/sales-zones')->assertOk()->assertJsonCount(0, 'unassigned');
         $zones = collect($page->json('zones'))->mapWithKeys(fn (array $zone): array => [$zone['name'] => array_column($zone['areas'], 'name')]);
-        $this->assertSame([3, 5, 6, 4, 2, 4, 5, 4, 9, 11, 11, 7, 6, 3, 5, 3, 3, 0], $zones->map(fn (array $names): int => count($names))->values()->all());
-        $this->assertSame(['MAKKAH', 'MALKAN', 'JAMOOM', 'BAHRAH', 'BIN LADEN CAMP'], $zones['Zone 2']);
+        $this->assertSame([3, 5, 4, 4, 4, 2, 4, 5, 4, 7, 11, 11, 7, 6, 3, 5, 3, 3], $zones->map(fn (array $names): int => count($names))->values()->all());
+        $this->assertSame(['MAKKAH', 'MALKAN', 'JAMOOM', 'BAHRAH', 'BIN LADEN CAMP'], $zones['Zone 1 & 2']);
         $this->assertDatabaseCount('sales_area_assignments', 0);
 
         // What someone placed elsewhere stays there; what has no zone goes back.
-        $zone = SalesZone::query()->where('name', 'Zone 18')->firstOrFail();
+        $zone = SalesZone::query()->create(['company_name' => self::COMPANY, 'name' => 'Zone 20']);
         SalesArea::query()->where('name', 'ZAHIDI')->update(['sales_zone_id' => $zone->id]);
         SalesArea::query()->where('name', 'MAKKAH')->update(['sales_zone_id' => null]);
         $this->artisan('sales:assign-zones')->expectsOutputToContain('ZAHIDI')->assertSuccessful();
         $this->assertSame(['ZAHIDI'], $zone->areas()->pluck('name')->all());
         $this->assertSame(2, SalesArea::query()->where('name', 'MAKKAH')->whereNotNull('sales_zone_id')->distinct()->count('sales_zone_id'));
+        $this->assertDatabaseCount('sales_areas', 91);
+    }
+
+    public function test_zones_made_before_they_followed_the_sheet_are_put_right(): void
+    {
+        SalesArea::query()->delete();
+        SalesZone::query()->delete();
+        $this->artisan('sales:assign-zones')->assertSuccessful();
+        $zone = fn (string $name): SalesZone => SalesZone::query()->where('name', $name)->sole();
+        $niaz = $zone('Zone 3 & 9');
+        foreach (['GULAIL' => ['Zone 3', 'GULAIL (Niaz)'], 'MADAIN FAHAD' => ['Zone 3', 'MADAIN FAHAD'], 'WADI MAREEKH' => ['Zone 9', 'WADI MAREEKH (Niaz)'], 'SULEMAN CAMP' => ['Zone 9', 'SULEMAN CAMP']] as $name => [$in, $was]) {
+            $niaz->areas()->where('name', $name)->update(['sales_zone_id' => $zone($in)->id, 'name' => $was]);
+        }
+        $niaz->update(['name' => 'Zone 18']);
+        // Already taken out by hand.
+        SalesArea::query()->where('name', 'GULAIL (Niaz)')->update(['sales_zone_id' => null]);
+        $zone('Zone 1 & 2')->update(['name' => 'Zone 2']);
+
+        $this->artisan('sales:assign-zones')->assertSuccessful();
+        $this->assertSame(['GULAIL', 'MADAIN FAHAD', 'WADI MAREEKH', 'SULEMAN CAMP'], $zone('Zone 3 & 9')->areas()->orderBy('id')->pluck('name')->all());
+        $this->assertSame([5, 4, 7], [$zone('Zone 1 & 2')->areas()->count(), $zone('Zone 3')->areas()->count(), $zone('Zone 9')->areas()->count()]);
+        $this->assertDatabaseCount('sales_zones', 18);
         $this->assertDatabaseCount('sales_areas', 91);
     }
 
@@ -378,6 +412,90 @@ class SalesZonesTest extends TestCase
         SalesArea::query()->update(['sales_zone_id' => null]);
         $this->artisan('sales:assign-zones')->assertFailed();
         $this->assertDatabaseMissing('sales_areas', ['sales_zone_id' => SalesZone::query()->value('id')]);
+    }
+
+    public function test_the_locations_are_given_to_the_salesmen_of_the_sheet(): void
+    {
+        $this->travelTo('2027-01-02 10:00');
+        $this->actingAsUserOf($this->ksa, ...self::EVERY);
+        $by = ['--by' => User::query()->firstOrFail()->email];
+        SalesArea::query()->delete();
+        SalesZone::query()->delete();
+
+        // Tally does not have all of the salesmen yet.
+        $this->artisan('sales:assign-salesmen', $by)->expectsOutputToContain('Shabeeb')->assertFailed();
+        $this->assertDatabaseCount('sales_areas', 0);
+        foreach (['Shabeeb', 'Nishaj', 'Qasim', 'Niaz', 'Mazhar'] as $name) {
+            $this->master('ledger', "$name Recovery", 'Cash Recovery');
+        }
+        $this->app->forgetScopedInstances();
+
+        $this->artisan('sales:assign-zones')->assertSuccessful();
+        $area = fn (string $name, int|string $zone): SalesArea => SalesArea::query()->where('name', $name)->whereRelation('zone', 'name', "Zone $zone")->firstOrFail();
+        // Written by hand before: another salesman than the sheet's.
+        $this->assign([$area('TAIF', 13)], 'Zakir', '2026-12-31')->assertNoContent();
+
+        $this->artisan('sales:assign-salesmen', [...$by, '--dry-run' => true])->assertSuccessful();
+        $this->assertDatabaseCount('sales_area_assignments', 1);
+        $this->artisan('sales:assign-salesmen', $by)->expectsOutputToContain('TAIF (Zone 13): Zakir')->assertSuccessful();
+        $this->artisan('sales:assign-salesmen', $by)->assertSuccessful();
+
+        $rows = collect($this->getJson('/api/v1/sales-areas/assignments')->assertOk()->json('assignments'));
+        $this->assertCount(80, $rows);
+        $written = $rows->where('area', '!==', 'TAIF');
+        $this->assertSame(['2027-01-01'], $written->pluck('from_date')->unique()->values()->all());
+        $this->assertSame(['2027-01-01'], $written->map(fn (array $row): string => substr($row['created_at'], 0, 10))->unique()->values()->all());
+        $this->assertEquals(
+            ['Khadim' => 3, 'Mazhar' => 3, 'Niaz' => 15, 'Nishaj' => 9, 'Noman' => 7, 'Qasim' => 9, 'Shabeeb' => 29, 'Zakir' => 5],
+            $rows->countBy('salesman')->sortKeys()->all(),
+        );
+        $holder = fn (string $name, int|string $zone): string => $area($name, $zone)->assignments()->sole()->salesman;
+        $this->assertSame(['Khadim', 'Noman', 'Shabeeb', 'Niaz', 'Qasim', 'Zakir', 'Niaz'], [
+            $holder('MAKKAH', 1), $holder('MAKKAH', '1 & 2'), $holder('GULAIL', 3), $holder('GULAIL', '3 & 9'), $holder('HI SAFA', 7), $holder('HI SAFA', 8), $holder('HAMDANIA', 11),
+        ]);
+        $this->assertSame(0, $area('HAMDANIA', 15)->assignments()->count());
+
+        // One salesman in every zone but the one changed by hand.
+        $this->assertEquals(['Zone 13'], $rows->groupBy('zone')->filter(fn (Collection $own): bool => $own->unique('salesman')->count() > 1)->keys()->all());
+
+        // Made anew only when agreed: what was written by hand goes too.
+        $this->place($area('TAIF', 13), 'Bakala')->assertNoContent();
+        $first = SalesZone::query()->min('id');
+        $this->artisan('sales:assign-salesmen', [...$by, '--fresh' => true, '--dry-run' => true])->expectsOutputToContain('1 customers')->assertSuccessful();
+        $this->artisan('sales:assign-salesmen', [...$by, '--fresh' => true])->expectsConfirmation('This cannot be undone. Delete them?', 'no')->assertFailed();
+        $this->assertSame($first, SalesZone::query()->min('id'));
+        $this->assertDatabaseCount('sales_area_customers', 1);
+
+        $this->artisan('sales:assign-salesmen', [...$by, '--fresh' => true])->expectsConfirmation('This cannot be undone. Delete them?', 'yes')->assertSuccessful();
+        $this->assertSame('Nishaj', $holder('TAIF', 13));
+        $this->assertDatabaseCount('sales_zones', 18);
+        $this->assertDatabaseCount('sales_areas', 91);
+        $this->assertDatabaseCount('sales_area_assignments', 80);
+        $this->assertDatabaseCount('sales_area_customers', 0);
+    }
+
+    public function test_the_customers_of_a_salesman_are_divided_between_the_salesmans_locations(): void
+    {
+        $this->actingAsUserOf($this->ksa, ...self::EVERY);
+        $user = auth()->user();
+        $this->artisan('sales:divide-customers', ['--by' => $user->email])->assertFailed();
+        $this->khadimHas($this->makkah, $this->jarwal);
+        // The place that comes last counts, and the city only where there is no other.
+        foreach (['Talaja Jarwal - Makkah', 'Bagala KAKIA', 'Hotel One', 'Hotel Two'] as $name) {
+            $this->master('ledger', $name, 'Khadim Customers');
+        }
+        $this->app->forgetScopedInstances();
+        $this->place($this->jarwal, 'Bakala')->assertNoContent();
+        $in = fn (SalesArea $area): array => TallyMaster::query()->whereIn('tally_masters.guid', $area->customers()->select('tally_guid'))->orderBy('name')->pluck('name')->all();
+
+        $this->artisan('sales:divide-customers', ['--by' => $user->email, '--dry-run' => true])->assertSuccessful();
+        $this->assertDatabaseCount('sales_area_customers', 1);
+
+        foreach ([1, 2] as $time) {
+            $this->artisan('sales:divide-customers', ['--by' => $user->email])->expectsOutputToContain('Noman 1')->assertSuccessful();
+            $this->assertSame(['Bagala KAKIA', 'Corner', 'Hotel One'], $in($this->makkah), "Time $time");
+            $this->assertSame(['Bakala', 'Hotel Two', 'Talaja Jarwal - Makkah'], $in($this->jarwal));
+        }
     }
 
     private function khadimHas(SalesArea ...$areas): void

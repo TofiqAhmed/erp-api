@@ -10,6 +10,7 @@ use App\Modules\Sales\Services\SalesZoneAccess;
 use App\Modules\TallySync\Models\TallyMaster;
 use App\Modules\TallySync\Services\TallyCustomerGroups;
 use App\Modules\TallySync\Services\TallyRecoveryReader;
+use App\Modules\TallySync\Services\TallySalesmanMonths;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -27,7 +28,7 @@ class SalesAreaCustomerController extends Controller
         private readonly TallyCustomerGroups $groups,
     ) {}
 
-    public function index(Request $request, TallyRecoveryReader $reader): JsonResponse
+    public function index(Request $request, TallyRecoveryReader $reader, TallySalesmanMonths $months): JsonResponse
     {
         $company = $this->access->company($request, 'sales-zones.view', 'sales-zones.manage', 'sales-zones.assign');
         $month = Carbon::createFromFormat('!Y-m', $request->validate(['month' => ['nullable', 'date_format:Y-m']])['month'] ?? today()->format('Y-m'));
@@ -37,6 +38,7 @@ class SalesAreaCustomerController extends Controller
             ->flatMap(fn (array $receipt): array => $receipt['lines'])
             ->groupBy('customer')
             ->map->sum('amount');
+        $bought = $months->sold($company, $month, $month->copy()->endOfMonth())->groupBy('customer')->map->sum('amount');
         $guids = $this->guids($company);
         $accounts = $this->groups->accountNumbers($company);
         $areas = SalesAreaCustomer::query()->current()->pluck('sales_area_id', 'tally_guid');
@@ -49,6 +51,7 @@ class SalesAreaCustomerController extends Controller
                 // Whose group it is in in Tally.
                 'salesman' => $this->groups->holderOf($name),
                 'area_id' => $areas[$guid] ?? null,
+                'sales' => round($bought[mb_strtoupper($name)] ?? 0, 2),
                 'recovery' => round($paid[$name] ?? 0, 2),
             ])
             ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)
@@ -62,6 +65,8 @@ class SalesAreaCustomerController extends Controller
             'area_id' => ['present', 'nullable', 'integer'],
             'customers' => ['required', 'array', 'max:1000'],
             'customers.*' => ['string', 'distinct', 'max:100'],
+            // They were never where they are now: earlier months count in the new location too.
+            'always' => ['nullable', 'boolean'],
         ]);
         $area = $data['area_id'] === null ? null : SalesArea::query()->ofCompany($company)->findOrFail($data['area_id']);
 
@@ -70,7 +75,7 @@ class SalesAreaCustomerController extends Controller
             throw ValidationException::withMessages(['customers' => 'Some of these are no longer customers in Tally. Load the page again.']);
         }
 
-        $book->place($data['customers'], $area, $request->user());
+        $book->place($data['customers'], $area, $request->user(), (bool) ($data['always'] ?? false));
 
         return response()->noContent();
     }
